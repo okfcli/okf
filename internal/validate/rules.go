@@ -1,5 +1,10 @@
 package validate
 
+import (
+	"maps"
+	"slices"
+)
+
 // Rule IDs are stable identifiers for every check validate performs, named
 // okf/<family>/<check>. They are a public contract: agents and CI suppress or
 // route findings by rule ID, and SARIF consumers key on them, so renaming one
@@ -101,4 +106,15 @@ var ruleDescriptions = map[string]string{
 	RuleIndexFrontmatterKey: "root index.md frontmatter may only carry 'okf_version' (OKF §8, §12)",
 	RuleOKFVersionUnknown:   "declared okf_version is not recognized by this tool (OKF §12)",
 	RuleLogDateHeading:      "log.md date headings must use ISO 8601 YYYY-MM-DD form (OKF §9)",
+}
+
+// RuleIDs lists the stable IDs accepted by the CLI in deterministic order.
+func RuleIDs() []string {
+	return slices.Sorted(maps.Keys(ruleDescriptions))
+}
+
+// KnownRule reports whether this version of the validator recognizes id.
+func KnownRule(id string) bool {
+	_, ok := ruleDescriptions[id]
+	return ok
 }

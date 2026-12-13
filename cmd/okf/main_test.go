@@ -255,3 +255,60 @@ func TestE2E_StaleAfterDatetimeIsValid(t *testing.T) {
 		t.Errorf("show stale_after = %q, want verbatim %q", got.Concept.StaleAfter, "2026-09-23T00:00:00Z")
 	}
 }
+
+func TestE2E_PromoteWarnings(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.md"), "---\ntype: Note\ntitle: A\ndescription: Example\ntags: [demo]\n---\nSee [^missing].\n")
+	const footnote = "okf/sources/footnote-undefined"
+	const stale = "okf/lifecycle/stale"
+	for _, command := range []string{"validate", "lint"} {
+		for _, format := range []string{"json", "sarif"} {
+			base, code := runOKF(t, command, dir, "--format", format)
+			if code != 0 || !strings.Contains(base, footnote) {
+				t.Fatalf("%s %s: expected a non-fatal warning, got %d: %s", command, format, code, base)
+			}
+			for _, tc := range []struct {
+				first, second string
+				want          int
+			}{
+				{stale, stale, 0},
+				{footnote, stale, cerr.ExitCodeValidation},
+				{stale, footnote, cerr.ExitCodeValidation},
+			} {
+				out, code := runOKF(t, command, "--promote", tc.first, dir, "--format", format, "--promote", tc.second)
+				if code != tc.want || out != base {
+					t.Errorf("%s %s %+v: want unchanged report and exit %d, got %d: %s", command, format, tc, tc.want, code, out)
+				}
+			}
+		}
+		for _, args := range [][]string{
+			{command, dir, "--promote"},
+			{command, filepath.Join(dir, "absent"), "--promote", footnote, "--promote", "okf/typo"},
+		} {
+			out, code := runOKF(t, args...)
+			if code != cerr.ExitCodeUsage || !strings.Contains(out, "--promote") {
+				t.Errorf("%v: expected usage error, got %d: %s", args, code, out)
+			}
+		}
+	}
+	if out, code := runOKF(t, "validate", dir, "--promote", footnote, "--exit-zero"); code != 0 || !strings.Contains(out, footnote) {
+		t.Errorf("--exit-zero: got %d: %s", code, out)
+	}
+	if out, code := runOKF(t, "validate", dir, "--exit-zero", "--promote", "okf/typo"); code != cerr.ExitCodeUsage || !strings.Contains(out, "okf/typo") {
+		t.Errorf("unknown rule with --exit-zero: got %d: %s", code, out)
+	}
+}
+
+func TestE2E_PromoteStaleOnlyOnSchedule(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "a.md"), "---\ntype: Note\ntitle: A\ndescription: Example\ntags: [demo]\nstale_after: 2000-01-01\n---\nBody.\n")
+	out, code := runOKF(t, "validate", dir, "--promote", "okf/sources/footnote-undefined",
+		"--promote", "okf/sources/footnote-unreferenced", "--promote", "okf/sources/footnote-unmatched")
+	if code != 0 || !strings.Contains(out, "okf/lifecycle/stale") {
+		t.Fatalf("commit hook: got %d: %s", code, out)
+	}
+	weekly, code := runOKF(t, "validate", dir, "--promote", "okf/lifecycle/stale")
+	if code != cerr.ExitCodeValidation || weekly != out {
+		t.Errorf("scheduled check: got %d: %s", code, weekly)
+	}
+}

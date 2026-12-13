@@ -56,7 +56,7 @@ type ExitCodeDoc struct {
 // ExitCodeDocs enumerates every exit code the CLI may emit, in stable order.
 var ExitCodeDocs = []ExitCodeDoc{
 	{ExitCodeOK, "success"},
-	{ExitCodeValidation, "validation error (spec violation, bad input)"},
+	{ExitCodeValidation, "validation error or promoted warning"},
 	{ExitCodeIO, "filesystem or I/O error"},
 	{ExitCodeInternal, "internal error (unexpected)"},
 	{ExitCodeUsage, "usage error (missing args, unknown command)"},

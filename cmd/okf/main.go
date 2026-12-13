@@ -93,9 +93,12 @@ Commands:
   graph <bundle>             Print cross-link graph statistics
   version                     Print version
 
+Validation flags:
+  --promote <rule-id>         Exit 1 on a matching warning (repeatable, validate and lint)
+
 Exit codes:
   0  success
-  1  validation error (spec violation, bad input)
+  1  validation error or promoted warning
   2  filesystem or I/O error
   3  internal error (unexpected)
   4  usage error (missing args, unknown command)
@@ -184,6 +187,7 @@ func runValidate(args []string, strict bool) {
 	bundlePath := ""
 	format := "json"
 	exitZero := false
+	promoted := make(map[string]bool)
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
 		case "--format":
@@ -192,8 +196,16 @@ func runValidate(args []string, strict bool) {
 			}
 			format = args[i+1]
 			i++
+		case "--promote":
+			if i+1 >= len(args) {
+				exitErr(cerr.Usage("--promote requires a rule ID"))
+			}
+			i++
+			if !validate.KnownRule(args[i]) {
+				exitErr(cerr.Usage("unknown rule ID %q for --promote (see okf schema %s)", args[i], commandName(strict)))
+			}
+			promoted[args[i]] = true
 		case "--exit-zero":
-			// lint always exits 0, so the flag only exists on validate.
 			if !strict {
 				exitErr(cerr.Usage("unknown lint flag: --exit-zero"))
 			}
@@ -222,10 +234,15 @@ func runValidate(args []string, strict bool) {
 	r := validate.Validate(b)
 
 	// lint reports warnings only; validate reports everything.
+	// Promotion changes the caller's exit policy only. Preserve spec severities.
+	failed := strict && r.HasErrors()
 	kept := make([]validate.Finding, 0, len(r.Findings))
 	for _, f := range r.Findings {
 		if !strict && f.Severity == validate.SeverityError {
 			continue
+		}
+		if f.Severity == validate.SeverityWarning && promoted[f.RuleID] {
+			failed = true
 		}
 		kept = append(kept, f)
 	}
@@ -257,7 +274,7 @@ func runValidate(args []string, strict bool) {
 		})
 	}
 
-	if strict && r.HasErrors() && !exitZero {
+	if failed && !exitZero {
 		os.Exit(cerr.ExitCodeValidation)
 	}
 }
@@ -593,11 +610,13 @@ func runBacklinks(args []string) {
 
 // schemaFlag describes a single flag for machine consumption.
 type schemaFlag struct {
-	Name        string `json:"name"`
-	Short       string `json:"short,omitempty"`
-	Type        string `json:"type"`
-	Default     string `json:"default"`
-	Description string `json:"description"`
+	Repeatable  bool     `json:"repeatable,omitempty"`
+	Values      []string `json:"values,omitempty"`
+	Name        string   `json:"name"`
+	Short       string   `json:"short,omitempty"`
+	Type        string   `json:"type"`
+	Default     string   `json:"default"`
+	Description string   `json:"description"`
 }
 
 // schemaArg describes a positional argument.
@@ -650,6 +669,10 @@ func buildSchemaRoot() schemaRoot {
 }
 
 func allSchemaCommands() []schemaCommand {
+	promote := schemaFlag{
+		Name: "promote", Type: "string", Repeatable: true, Values: validate.RuleIDs(),
+		Description: "exit 1 on a warning with this rule ID without changing the report (repeat to add rules)",
+	}
 	return []schemaCommand{
 		{
 			Name:      "schema",
@@ -670,10 +693,11 @@ func allSchemaCommands() []schemaCommand {
 		{
 			Name:  "validate",
 			Short: "Validate a bundle against the OKF spec",
-			Long:  "Checks every concept against OKF v0.2: required frontmatter (type), recommended fields (title, description, tags), non-empty body, valid cross-links, the provenance/trust/lifecycle families (sources, generated, verified, status, stale_after), the Attested Computation contract (runtime, parameters, computation, executor, attester), reserved-file structure (index.md, log.md), and legacy v0.1 constructs (timestamp, # Citations). Every finding carries a stable rule ID (okf/<family>/<check>). With --format sarif, stdout is a SARIF 2.1.0 document for CI code scanning. Exits 1 if any errors are found, unless --exit-zero is set.",
+			Long:  "Checks every concept against OKF v0.2: required frontmatter (type), recommended fields (title, description, tags), non-empty body, valid cross-links, the provenance/trust/lifecycle families (sources, generated, verified, status, stale_after), the Attested Computation contract (runtime, parameters, computation, executor, attester), reserved-file structure (index.md, log.md), and legacy v0.1 constructs (timestamp, # Citations). Every finding carries a stable rule ID (okf/<family>/<check>). With --format sarif, stdout is a SARIF 2.1.0 document for CI code scanning. Exits 1 on errors or promoted warnings, unless --exit-zero is set.",
 			Flags: []schemaFlag{
 				{Name: "format", Type: "string", Default: "json", Description: "output format: json or sarif (SARIF 2.1.0)"},
-				{Name: "exit-zero", Type: "bool", Default: "false", Description: "always exit 0, even when errors are found (for CI steps that upload findings after the run)"},
+				promote,
+				{Name: "exit-zero", Type: "bool", Default: "false", Description: "suppress exit 1 for validation findings, including promoted warnings (for CI steps that upload findings after the run)"},
 			},
 			Args:      []schemaArg{{Name: "bundle", Required: true}},
 			Stdout:    "json|sarif",
@@ -682,9 +706,10 @@ func allSchemaCommands() []schemaCommand {
 		{
 			Name:  "lint",
 			Short: "Check recommended fields and style (warnings only)",
-			Long:  "Same checks as validate but only emits warnings - errors are suppressed. Findings carry the same stable rule IDs, and --format sarif emits SARIF 2.1.0. Exits 0 even with warnings.",
+			Long:  "Same checks as validate but only emits warnings - errors are suppressed. Findings carry the same stable rule IDs, and --format sarif emits SARIF 2.1.0. Exits 1 on promoted warnings only.",
 			Flags: []schemaFlag{
 				{Name: "format", Type: "string", Default: "json", Description: "output format: json or sarif (SARIF 2.1.0)"},
+				promote,
 			},
 			Args:      []schemaArg{{Name: "bundle", Required: true}},
 			Stdout:    "json|sarif",
