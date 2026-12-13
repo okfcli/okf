@@ -92,9 +92,26 @@ The JSON error envelope makes this trivial to automate:
 }
 ```
 
-Broken cross-links are reported as warnings, never errors: OKF §6.1 says consumers must tolerate them because a link may point at not-yet-written knowledge, so they do not flip `valid` or the exit code.
+Broken cross-links are reported as warnings, never errors: OKF §6.1 says consumers must tolerate them because a link may point at not-yet-written knowledge, so they do not flip `valid` or the default exit code.
 
 Every finding also carries a stable rule ID (`okf/<family>/<check>`, e.g. `okf/links/broken`, `okf/frontmatter/type-required`), so automation can suppress or route specific rules instead of matching message text.
+
+#### Fail CI on selected warnings
+
+Both `validate` and `lint` accept `--promote <rule-id>`. Each occurrence adds a rule to an initially empty set. A matching warning makes the command exit 1. For example, a commit hook can enforce footnotes while a scheduled job checks expiry even when nobody commits.
+
+```sh
+# On every commit
+okf validate ./bundles/ga4 \
+  --promote okf/sources/footnote-undefined \
+  --promote okf/sources/footnote-unreferenced \
+  --promote okf/sources/footnote-unmatched
+
+# Weekly
+okf validate ./bundles/ga4 --promote okf/lifecycle/stale
+```
+
+Promotion changes only the exit status. JSON counts, `valid`, and JSON and SARIF severities still describe the bundle under the spec. Ordinary errors still fail `validate` and are suppressed by `lint`. On `validate`, `--exit-zero` overrides failures from findings. Unknown IDs are usage errors (exit 4), even with `--exit-zero`. See the `promote` flag’s `values` in `okf schema validate` or `okf schema lint` for the IDs this binary recognizes.
 
 #### CI code scanning
 
@@ -128,8 +145,8 @@ Progressive disclosure (index.md) lets the agent navigate level by level instead
 |---------|-------------|
 | `okf schema [command]` | Print machine-readable CLI metadata as JSON |
 | `okf init <bundle>` | Create a new empty OKF bundle |
-| `okf validate <bundle> [--format json\|sarif] [--exit-zero]` | Validate a bundle against the OKF spec (exit 1 on errors) |
-| `okf lint <bundle> [--format json\|sarif]` | Check recommended fields and style (warnings only) |
+| `okf validate <bundle> [--promote <rule-id>]... [--format json\|sarif] [--exit-zero]` | Validate a bundle against the OKF spec (exit 1 on errors or promoted warnings) |
+| `okf lint <bundle> [--promote <rule-id>]... [--format json\|sarif]` | Check recommended fields and style (warnings only) |
 | `okf index <bundle>` | Generate index.md files (progressive disclosure) |
 | `okf list <bundle>` | List all concepts with ID, type, title, status, trust tier |
 | `okf show <bundle> <concept-id>` | Show a single concept's full content as JSON |
@@ -143,7 +160,7 @@ Progressive disclosure (index.md) lets the agent navigate level by level instead
 | Code | Meaning |
 |------|---------|
 | 0 | success |
-| 1 | validation error (spec violation, non-concept markdown file, concept not found) |
+| 1 | validation error (spec violation, non-concept markdown file, concept not found) or promoted warning |
 | 2 | filesystem or I/O error |
 | 3 | internal error (unexpected) |
 | 4 | usage error (missing args, unknown command) |
