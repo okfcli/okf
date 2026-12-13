@@ -48,7 +48,7 @@ it and does not raise it.
 
 ### Prerequisites
 
-- **Go 1.26 or newer** (see `go.mod` for the exact version the module targets).
+- **Go 1.27.5 or newer** (see `go.mod` for the exact version the module targets).
 - **make** for the convenience targets.
 - **git**.
 - Optional but recommended for matching CI locally:
