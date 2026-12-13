@@ -82,7 +82,7 @@ func validateFrontmatter(r *Report, c *concept.Concept) {
 	}
 
 	// timestamp, if present, should be a valid ISO 8601 datetime.
-	// yaml.v3 already parses it into time.Time; a zero value with a non-empty
+	// YAML already parses it into time.Time; a zero value with a non-empty
 	// raw would indicate a parse issue, but we accept zero as "not set".
 	if !fm.Timestamp.IsZero() && fm.Timestamp.After(time.Now().Add(24*365*time.Hour)) {
 		r.add(c.ID, RuleTimestampFuture, SeverityWarning, "frontmatter: 'timestamp' is more than a year in the future")
