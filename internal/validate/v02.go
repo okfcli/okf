@@ -121,8 +121,10 @@ var (
 //
 // Fences open on a line whose first non-blank characters are three or more
 // backticks or tildes and close on a line with at least as many of the same
-// character. Inline spans open with a run of n backticks and close at the
-// next run of exactly n; an unclosed run is literal, as in CommonMark.
+// character. A backtick fence whose info string contains a backtick is not a
+// fence, so a line such as ```x``` is scanned as an inline span. Inline spans
+// open with a run of n backticks that is not backslash-escaped and close at
+// the next run of exactly n; an unclosed run is literal, as in CommonMark.
 func maskCode(body string) string {
 	out := []byte(body)
 	lines := strings.SplitAfter(body, "\n")
@@ -136,7 +138,7 @@ func maskCode(body string) string {
 				fenceChar, fenceLen = 0, 0
 			}
 			blank(out, pos, pos+len(content))
-		} else if run := leadingRun(trimmed); run >= 3 {
+		} else if run := fenceOpen(trimmed); run > 0 {
 			fenceChar, fenceLen = trimmed[0], run
 			blank(out, pos, pos+len(content))
 		} else {
@@ -145,6 +147,17 @@ func maskCode(body string) string {
 		pos += len(line)
 	}
 	return string(out)
+}
+
+// fenceOpen returns the length of the fence run if s opens a fenced code
+// block, or 0 otherwise. A backtick fence's info string may not contain a
+// backtick, as in CommonMark.
+func fenceOpen(s string) int {
+	run := leadingRun(s)
+	if run < 3 || (s[0] == '`' && strings.IndexByte(s[run:], '`') != -1) {
+		return 0
+	}
+	return run
 }
 
 // leadingRun returns the length of the run of backticks or tildes at the
@@ -160,6 +173,16 @@ func leadingRun(s string) int {
 	return n
 }
 
+// escaped reports whether the byte at s[i] is preceded by an odd number of
+// backslashes, which makes it a literal character.
+func escaped(s string, i int) bool {
+	n := 0
+	for i-n-1 >= 0 && s[i-n-1] == '\\' {
+		n++
+	}
+	return n%2 == 1
+}
+
 // maskSpans blanks inline code spans within one line of prose. base is the
 // byte offset of line within out.
 func maskSpans(out []byte, base int, line string) {
@@ -170,6 +193,12 @@ func maskSpans(out []byte, base int, line string) {
 			return
 		}
 		start := i + open
+		if escaped(line, start) {
+			// An escaped backtick is literal; any backticks after it may
+			// still open a span.
+			i = start + 1
+			continue
+		}
 		n := 0
 		for start+n < len(line) && line[start+n] == '`' {
 			n++

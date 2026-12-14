@@ -393,6 +393,64 @@ func TestValidate_LinkInCodeIgnored(t *testing.T) {
 	mustNotFinding(t, r, "broken link")
 }
 
+func TestExtractLinks_EscapedBackticksAreLiteral(t *testing.T) {
+	body := "\\` [real](real.md) [missing](missing.md) \\`\n"
+
+	links := extractLinks(body)
+	want := []Link{
+		{Text: "real", Target: "real.md"},
+		{Text: "missing", Target: "missing.md"},
+	}
+	if len(links) != len(want) {
+		t.Fatalf("got %d links, want %d: %+v", len(links), len(want), links)
+	}
+	for i := range want {
+		if links[i] != want[i] {
+			t.Errorf("link[%d] = %+v, want %+v", i, links[i], want[i])
+		}
+	}
+}
+
+func TestExtractLinks_SingleLineTripleBacktickSpanIsNotFence(t *testing.T) {
+	body := "```example```\n\n[real](real.md) [missing](missing.md)\n"
+
+	links := extractLinks(body)
+	want := []Link{
+		{Text: "real", Target: "real.md"},
+		{Text: "missing", Target: "missing.md"},
+	}
+	if len(links) != len(want) {
+		t.Fatalf("got %d links, want %d: %+v", len(links), len(want), links)
+	}
+	for i := range want {
+		if links[i] != want[i] {
+			t.Errorf("link[%d] = %+v, want %+v", i, links[i], want[i])
+		}
+	}
+}
+
+func TestValidate_BrokenLinkAfterEscapedBacktick(t *testing.T) {
+	b := testBundle(t, map[string]string{
+		"a.md": "---\ntype: T\ntitle: A\ndescription: d\ntags: [x]\n---\n\n" +
+			"\\` [real](real.md) [missing](missing.md) \\`\n",
+		"real.md": "---\ntype: T\ntitle: R\ndescription: d\ntags: [x]\n---\n\nbody",
+	})
+	r := Validate(b)
+	mustFinding(t, r, SeverityWarning, "broken link: [missing]")
+	mustNotFinding(t, r, "broken link: [real]")
+}
+
+func TestValidate_BrokenLinkAfterSingleLineTripleBacktickSpan(t *testing.T) {
+	b := testBundle(t, map[string]string{
+		"a.md": "---\ntype: T\ntitle: A\ndescription: d\ntags: [x]\n---\n\n" +
+			"```example```\n\n[real](real.md) [missing](missing.md)\n",
+		"real.md": "---\ntype: T\ntitle: R\ndescription: d\ntags: [x]\n---\n\nbody",
+	})
+	r := Validate(b)
+	mustFinding(t, r, SeverityWarning, "broken link: [missing]")
+	mustNotFinding(t, r, "broken link: [real]")
+}
+
 // --- helpers ---
 
 func testBundle(t *testing.T, files map[string]string) *bundle.Bundle {
