@@ -488,6 +488,46 @@ func TestMaskCode_TildeFenceAndIndentedFence(t *testing.T) {
 	}
 }
 
+func TestMaskCode_EscapedBacktickDoesNotOpenSpan(t *testing.T) {
+	in := "\\` [^a] \\`"
+	if got := maskCode(in); got != in {
+		t.Fatalf("escaped backticks should be literal, got %q", got)
+	}
+}
+
+func TestMaskCode_EscapedBackslashBeforeBacktickOpensSpan(t *testing.T) {
+	in := "\\\\`[^a]` [^b]"
+	out := maskCode(in)
+	if strings.Contains(out, "[^a]") {
+		t.Fatalf("span after an escaped backslash survived: %q", out)
+	}
+	if !strings.Contains(out, "[^b]") {
+		t.Fatalf("prose after span was masked: %q", out)
+	}
+}
+
+func TestMaskCode_BacktickInInfoStringIsNotFence(t *testing.T) {
+	in := "```[^a]```\n\n[^b]\n"
+	out := maskCode(in)
+	if strings.Contains(out, "[^a]") {
+		t.Fatalf("inline span content survived: %q", out)
+	}
+	if !strings.Contains(out, "[^b]") {
+		t.Fatalf("prose after a single-line span was masked: %q", out)
+	}
+}
+
+func TestMaskCode_TildeFenceInfoStringMayContainBackticks(t *testing.T) {
+	in := "~~~ `x`\n[^a]\n~~~\n[^b]"
+	out := maskCode(in)
+	if strings.Contains(out, "[^a]") {
+		t.Fatalf("fenced content survived: %q", out)
+	}
+	if !strings.Contains(out, "[^b]") {
+		t.Fatalf("prose after fence was masked: %q", out)
+	}
+}
+
 func TestValidate_FootnoteInCodeSpanIgnored(t *testing.T) {
 	b := testBundle(t, map[string]string{
 		"a.md": "---\ntype: T\ntitle: A\ndescription: d\ntags: [x]\n---\n\nAttribute claims with `[^id]` footnotes.",

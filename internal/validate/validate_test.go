@@ -356,6 +356,101 @@ func TestValidateLinks_LinkToExistingLogIsValid(t *testing.T) {
 	}
 }
 
+// --- issue #48: link syntax inside code is literal text ---
+
+func TestExtractLinks_IgnoresCode(t *testing.T) {
+	body := "Real: [real](a.md).\n" +
+		"Inline: `errors.AsType[*MyErr](err)` returns the match.\n" +
+		"```go\n" +
+		"if e, ok := errors.AsType[*MyErr](err); ok {\n" +
+		"\thandle(e)\n" +
+		"}\n" +
+		"```\n" +
+		"Code in text: [`cfg`](cfg.md).\n"
+
+	links := extractLinks(body)
+	want := []Link{
+		{Text: "real", Target: "a.md"},
+		{Text: "`cfg`", Target: "cfg.md"},
+	}
+	if len(links) != len(want) {
+		t.Fatalf("got %d links, want %d: %+v", len(links), len(want), links)
+	}
+	for i := range want {
+		if links[i] != want[i] {
+			t.Errorf("link[%d] = %+v, want %+v", i, links[i], want[i])
+		}
+	}
+}
+
+func TestValidate_LinkInCodeIgnored(t *testing.T) {
+	b := testBundle(t, map[string]string{
+		"a.md": "---\ntype: T\ntitle: A\ndescription: d\ntags: [x]\n---\n\n" +
+			"Inline: `errors.AsType[*MyErr](err)`.\n\n" +
+			"```go\nif e, ok := errors.AsType[*MyErr](err); ok {\n\thandle(e)\n}\n```\n",
+	})
+	r := Validate(b)
+	mustNotFinding(t, r, "broken link")
+}
+
+func TestExtractLinks_EscapedBackticksAreLiteral(t *testing.T) {
+	body := "\\` [real](real.md) [missing](missing.md) \\`\n"
+
+	links := extractLinks(body)
+	want := []Link{
+		{Text: "real", Target: "real.md"},
+		{Text: "missing", Target: "missing.md"},
+	}
+	if len(links) != len(want) {
+		t.Fatalf("got %d links, want %d: %+v", len(links), len(want), links)
+	}
+	for i := range want {
+		if links[i] != want[i] {
+			t.Errorf("link[%d] = %+v, want %+v", i, links[i], want[i])
+		}
+	}
+}
+
+func TestExtractLinks_SingleLineTripleBacktickSpanIsNotFence(t *testing.T) {
+	body := "```example```\n\n[real](real.md) [missing](missing.md)\n"
+
+	links := extractLinks(body)
+	want := []Link{
+		{Text: "real", Target: "real.md"},
+		{Text: "missing", Target: "missing.md"},
+	}
+	if len(links) != len(want) {
+		t.Fatalf("got %d links, want %d: %+v", len(links), len(want), links)
+	}
+	for i := range want {
+		if links[i] != want[i] {
+			t.Errorf("link[%d] = %+v, want %+v", i, links[i], want[i])
+		}
+	}
+}
+
+func TestValidate_BrokenLinkAfterEscapedBacktick(t *testing.T) {
+	b := testBundle(t, map[string]string{
+		"a.md": "---\ntype: T\ntitle: A\ndescription: d\ntags: [x]\n---\n\n" +
+			"\\` [real](real.md) [missing](missing.md) \\`\n",
+		"real.md": "---\ntype: T\ntitle: R\ndescription: d\ntags: [x]\n---\n\nbody",
+	})
+	r := Validate(b)
+	mustFinding(t, r, SeverityWarning, "broken link: [missing]")
+	mustNotFinding(t, r, "broken link: [real]")
+}
+
+func TestValidate_BrokenLinkAfterSingleLineTripleBacktickSpan(t *testing.T) {
+	b := testBundle(t, map[string]string{
+		"a.md": "---\ntype: T\ntitle: A\ndescription: d\ntags: [x]\n---\n\n" +
+			"```example```\n\n[real](real.md) [missing](missing.md)\n",
+		"real.md": "---\ntype: T\ntitle: R\ndescription: d\ntags: [x]\n---\n\nbody",
+	})
+	r := Validate(b)
+	mustFinding(t, r, SeverityWarning, "broken link: [missing]")
+	mustNotFinding(t, r, "broken link: [real]")
+}
+
 // --- helpers ---
 
 func testBundle(t *testing.T, files map[string]string) *bundle.Bundle {
