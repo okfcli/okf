@@ -93,16 +93,14 @@ homebrew_casks:
     homepage: https://github.com/okfcli/okf
     description: "Go CLI toolkit for the Open Knowledge Format (OKF), agentic-first and JSON-native"
     skip_upload: auto
-    url:
-      verified: github.com/okfcli/okf/
     # The binaries are not signed or notarized, so strip the Gatekeeper
     # quarantine bit on macOS; without this, users get "okf is damaged and
     # cannot be opened".
     hooks:
       post:
-        install: |
-          if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/okf"]
+        install_steps: |
+          on_macos do
+            run "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "{{ .StagedPath }}/okf"]
           end
     repository:
       owner: okfcli
