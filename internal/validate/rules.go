@@ -118,3 +118,39 @@ func KnownRule(id string) bool {
 	_, ok := ruleDescriptions[id]
 	return ok
 }
+
+// ruleSeverity is shared by the validator and the machine-readable catalog.
+func ruleSeverity(id string) Severity {
+	switch id {
+	case RuleTypeRequired, RuleStatusInvalid, RuleStaleAfterInvalid, RuleGeneratedByRequired,
+		RuleSourceResourceRequired, RuleRuntimeRequired, RuleIndexFrontmatter, RuleLogDateHeading:
+		return SeverityError
+	default:
+		return SeverityWarning
+	}
+}
+
+// RuleInfo describes a check and how to address its findings.
+type RuleInfo struct {
+	ID          string `json:"id"`
+	Severity    string `json:"severity"`
+	Description string `json:"description"`
+	Suggestion  string `json:"suggestion,omitempty"`
+}
+
+// Rule returns metadata for a known rule ID.
+func Rule(id string) RuleInfo {
+	return RuleInfo{id, ruleSeverity(id).String(), ruleDescriptions[id], suggestions[id]}
+}
+
+var suggestions = map[string]string{
+	RuleFootnoteUnmatched:      "Match the footnote label to a stable sources[].id and use the same label in its definition.",
+	RuleFootnoteUndefined:      "Add a matching footnote definition or remove the dangling reference.",
+	RuleSourceResourceRequired: "Name the cited resource with a URL, path or scope descriptor.",
+	RuleStaleAfterInvalid:      "Use an RFC 3339 instant with a time zone, such as 2027-03-04T17:30:00Z.",
+	RuleStale:                  "Review the content before extending its freshness deadline.",
+	RuleLinkBroken:             "Check the target relative to this concept or use a bundle-root path beginning with /.",
+	RuleStatusInvalid:          "Choose draft, stable or deprecated.",
+	RuleTypeRequired:           "Reuse a local concept type from okf describe.",
+	RuleVerifiedIncomplete:     "Record a confirmed reviewer and timestamp only when there is evidence of review.",
+}

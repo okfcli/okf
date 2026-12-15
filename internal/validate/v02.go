@@ -27,12 +27,12 @@ var now = time.Now
 var knownOKFVersions = map[string]bool{"0.1": true, "0.2": true}
 
 // validateV02 runs the v0.2 family checks for one concept.
-func validateV02(r *Report, b *bundle.Bundle, c *concept.Concept) {
+func validateV02(r *Report, b *bundle.Bundle, c *concept.Concept, opts Options) {
 	fm := c.Frontmatter
 
 	// §5.4 status is a fixed enum when present.
 	if s := strings.TrimSpace(fm.Status); s != "" && !concept.ValidStatuses[s] {
-		r.add(c.ID, RuleStatusInvalid, SeverityError, fmt.Sprintf(
+		r.add(c.ID, RuleStatusInvalid, fmt.Sprintf(
 			"frontmatter: 'status' must be draft, stable, or deprecated, got %q (OKF §5.4)", fm.Status))
 	}
 
@@ -40,10 +40,10 @@ func validateV02(r *Report, b *bundle.Bundle, c *concept.Concept) {
 	// zone, or a YYYY-MM-DD date (midnight UTC).
 	if s := strings.TrimSpace(fm.StaleAfter); s != "" {
 		if _, err := concept.ParseStaleAfter(s); err != nil {
-			r.add(c.ID, RuleStaleAfterInvalid, SeverityError, fmt.Sprintf(
+			r.add(c.ID, RuleStaleAfterInvalid, fmt.Sprintf(
 				"frontmatter: 'stale_after' must be an absolute instant (RFC 3339 datetime with a zone, or YYYY-MM-DD), got %q (OKF §5.5)", fm.StaleAfter))
 		} else if fm.IsStale(now()) {
-			r.add(c.ID, RuleStale, SeverityWarning, fmt.Sprintf(
+			r.add(c.ID, RuleStale, fmt.Sprintf(
 				"concept is stale: now >= stale_after (%s) (OKF §5.5)", fm.StaleAfter))
 		}
 	}
@@ -51,13 +51,13 @@ func validateV02(r *Report, b *bundle.Bundle, c *concept.Concept) {
 	// §5.2 generated.by is REQUIRED within generated.
 	if fm.Generated != nil {
 		if strings.TrimSpace(fm.Generated.By) == "" {
-			r.add(c.ID, RuleGeneratedByRequired, SeverityError, "frontmatter: 'generated' requires 'by' (OKF §5.2)")
+			r.add(c.ID, RuleGeneratedByRequired, "frontmatter: 'generated' requires 'by' (OKF §5.2)")
 		} else {
 			checkActor(r, c.ID, "generated.by", fm.Generated.By)
 		}
 		if at := strings.TrimSpace(fm.Generated.At); at != "" {
 			if _, err := concept.ParseDatetime(at); err != nil {
-				r.add(c.ID, RuleGeneratedAtInvalid, SeverityWarning, fmt.Sprintf(
+				r.add(c.ID, RuleGeneratedAtInvalid, fmt.Sprintf(
 					"frontmatter: 'generated.at' is not an ISO 8601 datetime: %q (OKF §5.2)", fm.Generated.At))
 			}
 		}
@@ -66,28 +66,28 @@ func validateV02(r *Report, b *bundle.Bundle, c *concept.Concept) {
 	// §5.2 verified events carry by and at.
 	for i, v := range fm.Verified {
 		if strings.TrimSpace(v.By) == "" || strings.TrimSpace(v.At) == "" {
-			r.add(c.ID, RuleVerifiedIncomplete, SeverityWarning, fmt.Sprintf(
+			r.add(c.ID, RuleVerifiedIncomplete, fmt.Sprintf(
 				"frontmatter: 'verified[%d]' should carry both 'by' and 'at' (OKF §5.2)", i))
 			continue
 		}
 		checkActor(r, c.ID, fmt.Sprintf("verified[%d].by", i), v.By)
 		if _, err := concept.ParseDatetime(v.At); err != nil {
-			r.add(c.ID, RuleVerifiedAtInvalid, SeverityWarning, fmt.Sprintf(
+			r.add(c.ID, RuleVerifiedAtInvalid, fmt.Sprintf(
 				"frontmatter: 'verified[%d].at' is not an ISO 8601 datetime: %q (OKF §5.2)", i, v.At))
 		}
 	}
 
 	// §13.1 legacy v0.1 constructs.
 	if !fm.Timestamp.IsZero() {
-		r.add(c.ID, RuleLegacyTimestamp, SeverityWarning,
+		r.add(c.ID, RuleLegacyTimestamp,
 			"frontmatter: legacy 'timestamp' is superseded by 'generated.at' in OKF v0.2 (§13.1)")
 	}
 	if citationsHeading.MatchString(maskCode(c.Body)) {
-		r.add(c.ID, RuleLegacyCitations, SeverityWarning,
+		r.add(c.ID, RuleLegacyCitations,
 			"body: legacy '# Citations' list is superseded by the 'sources' frontmatter family in OKF v0.2 (§13.1)")
 	}
 
-	validateSources(r, c)
+	validateSources(r, c, opts)
 	if fm.Type == concept.TypeAttestedComputation {
 		validateComputationContract(r, b, c)
 	}
@@ -97,7 +97,7 @@ func validateV02(r *Report, b *bundle.Bundle, c *concept.Concept) {
 // convention of §7 (human:<id>, process:<id>, <producer>/<version>).
 func checkActor(r *Report, id, field, actor string) {
 	if concept.ActorKind(actor) == concept.ActorUnknown {
-		r.add(id, RuleActorConvention, SeverityWarning, fmt.Sprintf(
+		r.add(id, RuleActorConvention, fmt.Sprintf(
 			"frontmatter: '%s' (%q) does not follow the actor convention: human:<id>, process:<id>, or <producer>/<version> (OKF §7)",
 			field, actor))
 	}
@@ -252,25 +252,25 @@ func labelSet(labels []string) map[string]bool {
 // validateSources checks the §5.1 provenance family: resource is REQUIRED
 // within an entry, usage_count needs a framing usage_window, and body
 // footnote labels must join into sources[].id.
-func validateSources(r *Report, c *concept.Concept) {
+func validateSources(r *Report, c *concept.Concept, opts Options) {
 	fm := c.Frontmatter
 	ids := make(map[string]bool)
 	for i, s := range fm.Sources {
 		if strings.TrimSpace(s.Resource) == "" {
-			r.add(c.ID, RuleSourceResourceRequired, SeverityError, fmt.Sprintf(
+			r.add(c.ID, RuleSourceResourceRequired, fmt.Sprintf(
 				"frontmatter: 'sources[%d]' requires 'resource' (OKF §5.1)", i))
 		}
 		if s.ID != "" {
 			// The id is the join key for footnotes; a second declaration
 			// leaves which entry wins undefined (issue #29).
 			if ids[s.ID] {
-				r.add(c.ID, RuleSourceIDDuplicate, SeverityWarning, fmt.Sprintf(
+				r.add(c.ID, RuleSourceIDDuplicate, fmt.Sprintf(
 					"frontmatter: 'sources[%d].id' %q is declared more than once - footnotes join by id, so which entry a reader sees is undefined (OKF §5.1)", i, s.ID))
 			}
 			ids[s.ID] = true
 		}
 		if s.UsageCount != nil && s.UsageWindow == nil && fm.UsageWindow == nil {
-			r.add(c.ID, RuleUsageWindowMissing, SeverityWarning, fmt.Sprintf(
+			r.add(c.ID, RuleUsageWindowMissing, fmt.Sprintf(
 				"frontmatter: 'sources[%d].usage_count' has no framing 'usage_window' (entry or shared) (OKF §5.1)", i))
 		}
 	}
@@ -284,24 +284,24 @@ func validateSources(r *Report, c *concept.Concept) {
 	refSet, defSet := labelSet(refs), labelSet(defs)
 	for _, label := range refs {
 		if !defSet[label] {
-			r.add(c.ID, RuleFootnoteUndefined, SeverityWarning, fmt.Sprintf(
+			r.add(c.ID, RuleFootnoteUndefined, fmt.Sprintf(
 				"body: footnote [^%s] is referenced but never defined - renders as a dangling marker (OKF §5.1)", label))
 		}
 	}
 	for _, label := range defs {
 		if !refSet[label] {
-			r.add(c.ID, RuleFootnoteUnreferenced, SeverityWarning, fmt.Sprintf(
+			r.add(c.ID, RuleFootnoteUnreferenced, fmt.Sprintf(
 				"body: footnote [^%s] is defined but never referenced - renders as nothing, so a source that reads as cited is absent from the output (OKF §5.1)", label))
 		}
 	}
 	for _, label := range dupDefs {
-		r.add(c.ID, RuleFootnoteDuplicate, SeverityWarning, fmt.Sprintf(
+		r.add(c.ID, RuleFootnoteDuplicate, fmt.Sprintf(
 			"body: footnote [^%s] is defined more than once - renderers disagree about which definition wins (OKF §5.1)", label))
 	}
 
 	// Per-claim attribution: footnote labels are join keys into sources[].id.
-	// Only meaningful when the concept declares source ids at all.
-	if len(ids) == 0 {
+	// Without source IDs, ordinary Markdown notes are allowed by default.
+	if len(ids) == 0 && !opts.StrictCitations {
 		return
 	}
 	seen := make(map[string]bool)
@@ -312,7 +312,7 @@ func validateSources(r *Report, c *concept.Concept) {
 			continue
 		}
 		seen[label] = true
-		r.add(c.ID, RuleFootnoteUnmatched, SeverityWarning, fmt.Sprintf(
+		r.add(c.ID, RuleFootnoteUnmatched, fmt.Sprintf(
 			"body: footnote label [^%s] has no matching 'sources[].id' - labels are the join key for per-claim attribution (OKF §5.1)", label))
 	}
 }
@@ -330,7 +330,7 @@ func validateComputationContract(r *Report, b *bundle.Bundle, c *concept.Concept
 
 	// runtime is REQUIRED for this type.
 	if strings.TrimSpace(fm.Runtime) == "" {
-		r.add(c.ID, RuleRuntimeRequired, SeverityError,
+		r.add(c.ID, RuleRuntimeRequired,
 			"frontmatter: 'runtime' is required for type Attested Computation (OKF §10.2)")
 	}
 
@@ -338,16 +338,16 @@ func validateComputationContract(r *Report, b *bundle.Bundle, c *concept.Concept
 	hasFile := strings.TrimSpace(fm.Computation) != ""
 	switch {
 	case hasInline && hasFile:
-		r.add(c.ID, RuleComputationDup, SeverityWarning,
+		r.add(c.ID, RuleComputationDup,
 			"computation is provided both inline (body Computation section) and via the 'computation' path; provide one (OKF §10.3)")
 	case !hasInline && !hasFile:
-		r.add(c.ID, RuleComputationMissing, SeverityWarning,
+		r.add(c.ID, RuleComputationMissing,
 			"no computation found: provide a body Computation section or a 'computation' path (OKF §10.3)")
 	}
 
 	for i, p := range fm.Parameters {
 		if strings.TrimSpace(p.Name) == "" || strings.TrimSpace(p.Type) == "" {
-			r.add(c.ID, RuleParameterIncomplete, SeverityWarning, fmt.Sprintf(
+			r.add(c.ID, RuleParameterIncomplete, fmt.Sprintf(
 				"frontmatter: parameter %d should carry 'name' and 'type' (OKF §10.2)", i))
 		}
 	}
@@ -384,7 +384,7 @@ func checkLocalPath(r *Report, b *bundle.Bundle, c *concept.Concept, field, path
 			return
 		}
 	}
-	r.add(c.ID, RuleContractPathMissing, SeverityWarning, fmt.Sprintf(
+	r.add(c.ID, RuleContractPathMissing, fmt.Sprintf(
 		"'%s' points at %s, which does not exist in the bundle (OKF §6.2)", field, path))
 }
 
@@ -409,7 +409,7 @@ func validateIndexFile(r *Report, c *concept.Concept) {
 		return
 	}
 	if c.ID != "index" {
-		r.add(c.ID, RuleIndexFrontmatter, SeverityError,
+		r.add(c.ID, RuleIndexFrontmatter,
 			"index.md files must not contain frontmatter; only the bundle-root index.md may carry 'okf_version' (OKF §8)")
 		return
 	}
@@ -417,14 +417,14 @@ func validateIndexFile(r *Report, c *concept.Concept) {
 	keys := frontmatterKeys(c)
 	for _, k := range keys {
 		if k != "okf_version" {
-			r.add(c.ID, RuleIndexFrontmatterKey, SeverityWarning, fmt.Sprintf(
+			r.add(c.ID, RuleIndexFrontmatterKey, fmt.Sprintf(
 				"root index.md frontmatter carries %q; only 'okf_version' is permitted (OKF §8, §12)", k))
 		}
 	}
 	if v, ok := c.Frontmatter.Extensions["okf_version"]; ok {
 		ver := fmt.Sprintf("%v", v)
 		if !knownOKFVersions[ver] {
-			r.add(c.ID, RuleOKFVersionUnknown, SeverityWarning, fmt.Sprintf(
+			r.add(c.ID, RuleOKFVersionUnknown, fmt.Sprintf(
 				"root index.md declares okf_version %q, which this tool does not recognize (known: 0.1, 0.2) (OKF §12)", ver))
 		}
 	}
@@ -462,7 +462,7 @@ func validateLogFile(r *Report, c *concept.Concept) {
 		}
 		heading := strings.TrimSpace(strings.TrimPrefix(line, "## "))
 		if !isoDate.MatchString(heading) {
-			r.add(c.ID, RuleLogDateHeading, SeverityError, fmt.Sprintf(
+			r.add(c.ID, RuleLogDateHeading, fmt.Sprintf(
 				"log.md date heading %q must use ISO 8601 YYYY-MM-DD form (OKF §9)", heading))
 		}
 	}

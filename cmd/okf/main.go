@@ -19,6 +19,7 @@ import (
 	"github.com/okfcli/okf/internal/backlinks"
 	"github.com/okfcli/okf/internal/bundle"
 	"github.com/okfcli/okf/internal/cerr"
+	"github.com/okfcli/okf/internal/concept"
 	"github.com/okfcli/okf/internal/graph"
 	"github.com/okfcli/okf/internal/index"
 	"github.com/okfcli/okf/internal/initbundle"
@@ -48,6 +49,10 @@ func main() {
 		outputJSON(map[string]any{"name": "okf", "version": version, "commit": commit, "date": date})
 	case "help", "--help", "-h":
 		printUsage()
+	case "template":
+		runTemplate(rest)
+	case "describe":
+		runDescribe(rest)
 	case "schema":
 		runSchema(rest)
 	case "validate":
@@ -81,19 +86,22 @@ Usage:
 All output is JSON on stdout. Diagnostics go to stderr.
 
 Commands:
-  schema [command]            Print machine-readable CLI metadata as JSON
+  schema [command|concept|rules]            Print machine-readable CLI metadata as JSON
   init <bundle>               Create a new empty OKF bundle
   validate <bundle>           Validate a bundle against the OKF spec
   lint <bundle>               Check recommended fields and style (warnings only)
-  index <bundle>              Generate index.md files (progressive disclosure)
+  describe <bundle>           Count types, tags, status and trust tiers
+  template [--type <name>]    Return Markdown in JSON without writing files
+  index <bundle> [--dry-run]  Generate or preview index.md files
   list <bundle>               List all concepts in the bundle
   show <bundle> <concept-id> Show a single concept's full content
-  search <bundle> [filters]  Search concepts by tag, type, or text
+  search <bundle> [filters]  Search by tag, type, text, --status or --stale
   backlinks <bundle> <id>    List concepts that link to a given concept
   graph <bundle>             Print cross-link graph statistics
   version                     Print version
 
 Validation flags:
+  --strict-citations          Warn on footnotes without source IDs
   --promote <rule-id>         Exit 1 on a matching warning (repeatable, validate and lint)
 
 Exit codes:
@@ -187,6 +195,7 @@ func runValidate(args []string, strict bool) {
 	bundlePath := ""
 	format := "json"
 	exitZero := false
+	var opts validate.Options
 	promoted := make(map[string]bool)
 	for i := 0; i < len(args); i++ {
 		switch args[i] {
@@ -196,6 +205,8 @@ func runValidate(args []string, strict bool) {
 			}
 			format = args[i+1]
 			i++
+		case "--strict-citations":
+			opts.StrictCitations = true
 		case "--promote":
 			if i+1 >= len(args) {
 				exitErr(cerr.Usage("--promote requires a rule ID"))
@@ -231,7 +242,7 @@ func runValidate(args []string, strict bool) {
 	if lerr != nil {
 		exitErr(lerr)
 	}
-	r := validate.Validate(b)
+	r := validate.ValidateWithOptions(b, opts)
 
 	// lint reports warnings only; validate reports everything.
 	// Promotion changes the caller's exit policy only. Preserve spec severities.
@@ -256,12 +267,16 @@ func runValidate(args []string, strict bool) {
 	} else {
 		findings := make([]map[string]any, 0, len(kept))
 		for _, f := range kept {
-			findings = append(findings, map[string]any{
+			finding := map[string]any{
 				"concept_id": f.ConceptID,
 				"rule":       f.RuleID,
 				"severity":   f.Severity.String(),
 				"message":    f.Message,
-			})
+			}
+			if hint := validate.Rule(f.RuleID).Suggestion; hint != "" {
+				finding["suggestion"] = hint
+			}
+			findings = append(findings, finding)
 		}
 
 		outputJSON(map[string]any{
@@ -289,18 +304,36 @@ func commandName(strict bool) string {
 // --- index ---
 
 func runIndex(args []string) {
-	if err := rejectFlags("index", args); err != nil {
-		exitErr(err)
+	dryRun := false
+	root := ""
+	for _, arg := range args {
+		switch {
+		case arg == "--dry-run":
+			dryRun = true
+		case strings.HasPrefix(arg, "-"):
+			exitErr(cerr.Usage("unknown index flag: %s", arg))
+		case root != "":
+			exitErr(cerr.Usage("unexpected argument: %s", arg))
+		default:
+			root = arg
+		}
 	}
-	if len(args) == 0 {
+	if root == "" {
 		exitErr(cerr.Usage("bundle path required"))
 	}
-	root := args[0]
 	// Load before writing anything so a bundle that does not parse (issue
 	// #27) is reported by name instead of being half-indexed and then
 	// silently miscounted below.
 	if _, lerr := loadBundle(root); lerr != nil {
 		exitErr(lerr)
+	}
+	if dryRun {
+		changes, err := index.Preview(root)
+		if err != nil {
+			exitErr(cerr.IO(err, "preview index in %s", root))
+		}
+		outputJSON(map[string]any{"command": "index", "bundle": root, "dry_run": true, "indexes": changes, "count": len(changes)})
+		return
 	}
 	if err := index.Generate(root); err != nil {
 		exitErr(cerr.IO(err, "generate index in %s", root))
@@ -494,7 +527,7 @@ func runShow(args []string) {
 
 func runSearch(args []string) {
 	if len(args) == 0 {
-		exitErr(cerr.Usage("usage: okf search <bundle> [--tag <tag>] [--type <type>] [--text <query>]"))
+		exitErr(cerr.Usage("usage: okf search <bundle> [--tag <tag>] [--type <type>] [--text <query>] [--status <status>] [--stale]"))
 	}
 	if err := rejectFlags("search", args[:1]); err != nil {
 		exitErr(err)
@@ -505,6 +538,14 @@ func runSearch(args []string) {
 	f := search.Filters{}
 	for i := 0; i < len(rest); i++ {
 		switch rest[i] {
+		case "--stale":
+			f.Stale = true
+		case "--status":
+			if i+1 >= len(rest) || !concept.ValidStatuses[rest[i+1]] {
+				exitErr(cerr.Usage("--status requires draft, stable or deprecated"))
+			}
+			i++
+			f.Status = rest[i]
 		case "--tag":
 			if i+1 >= len(rest) {
 				exitErr(cerr.Usage("--tag requires a value"))
@@ -627,13 +668,21 @@ type schemaArg struct {
 
 // schemaCommand describes a single CLI command for machine consumption.
 type schemaCommand struct {
-	Name      string       `json:"name"`
-	Short     string       `json:"short"`
-	Long      string       `json:"long,omitempty"`
-	Flags     []schemaFlag `json:"flags"`
-	Args      []schemaArg  `json:"args"`
-	Stdout    string       `json:"stdout"`
-	ExitCodes []int        `json:"exit_codes"`
+	SideEffects *fileEffects `json:"side_effects,omitempty"`
+	Name        string       `json:"name"`
+	Short       string       `json:"short"`
+	Long        string       `json:"long,omitempty"`
+	Flags       []schemaFlag `json:"flags"`
+	Args        []schemaArg  `json:"args"`
+	Stdout      string       `json:"stdout"`
+	ExitCodes   []int        `json:"exit_codes"`
+}
+
+type fileEffects struct {
+	WritesFiles        bool     `json:"writes_files"`
+	OverwritesExisting bool     `json:"overwrites_existing"`
+	Targets            []string `json:"targets"`
+	Unless             string   `json:"unless,omitempty"`
 }
 
 // schemaRoot is the top-level schema output.
@@ -648,6 +697,17 @@ type schemaRoot struct {
 func runSchema(args []string) {
 	// `okf schema <command>` describes a single command.
 	if len(args) > 0 {
+		if len(args) > 1 {
+			exitErr(cerr.Usage("usage: okf schema [command|concept|rules]"))
+		}
+		switch args[0] {
+		case "concept":
+			outputJSON(conceptSchema())
+			return
+		case "rules":
+			outputJSON(map[string]any{"rules": ruleCatalog()})
+			return
+		}
 		cmd := findSchemaCommand(args[0])
 		if cmd == nil {
 			exitErr(cerr.Usage("unknown command %q", args[0]))
@@ -673,22 +733,40 @@ func allSchemaCommands() []schemaCommand {
 		Name: "promote", Type: "string", Repeatable: true, Values: validate.RuleIDs(),
 		Description: "exit 1 on a warning with this rule ID without changing the report (repeat to add rules)",
 	}
+	citations := schemaFlag{Name: "strict-citations", Type: "bool", Default: "false", Description: "warn when footnotes lack matching sources[].id even if no IDs were declared"}
 	return []schemaCommand{
+		{
+			Name:      "describe",
+			Short:     "Count concepts by type, tag, lifecycle status and trust tier",
+			Args:      []schemaArg{{Name: "bundle", Required: true}},
+			Stdout:    "json",
+			ExitCodes: []int{cerr.ExitCodeOK, cerr.ExitCodeValidation, cerr.ExitCodeIO, cerr.ExitCodeUsage},
+		},
+		{
+			Name:  "template",
+			Short: "Return a draft Markdown scaffold in the markdown JSON field without writing files",
+			Flags: []schemaFlag{
+				{Name: "type", Type: "string", Default: "Reference", Description: "Open type name. Special layouts for Table, Playbook, Meeting Note and Attested Computation."},
+			},
+			Stdout:    "json",
+			ExitCodes: []int{cerr.ExitCodeOK, cerr.ExitCodeUsage},
+		},
 		{
 			Name:      "schema",
 			Short:     "Print machine-readable CLI metadata as JSON",
-			Long:      "Outputs a JSON document describing every command, its flags, arguments, output format, and exit codes. Pass a command name to describe just that command.",
+			Long:      "Outputs a JSON document describing every command, its flags, arguments, output format, and exit codes. Pass a command name for details, concept for authoring fields and citations, or rules for validation severities and suggestions.",
 			Args:      []schemaArg{{Name: "command", Required: false}},
 			Stdout:    "json",
 			ExitCodes: []int{cerr.ExitCodeOK, cerr.ExitCodeUsage},
 		},
 		{
-			Name:      "init",
-			Short:     "Create a new empty OKF bundle",
-			Long:      "Creates a bundle directory with standard subdirectories (tables, datasets, playbooks), a root index.md, and a .gitignore. Fails if the directory already exists.",
-			Args:      []schemaArg{{Name: "bundle", Required: true}},
-			Stdout:    "json",
-			ExitCodes: []int{cerr.ExitCodeOK, cerr.ExitCodeValidation, cerr.ExitCodeIO, cerr.ExitCodeUsage},
+			Name:        "init",
+			SideEffects: &fileEffects{WritesFiles: true, Targets: []string{"<bundle>/"}},
+			Short:       "Create a new empty OKF bundle",
+			Long:        "Creates a bundle directory with standard subdirectories (tables, datasets, playbooks), a root index.md, and a .gitignore. Fails if the directory already exists.",
+			Args:        []schemaArg{{Name: "bundle", Required: true}},
+			Stdout:      "json",
+			ExitCodes:   []int{cerr.ExitCodeOK, cerr.ExitCodeValidation, cerr.ExitCodeIO, cerr.ExitCodeUsage},
 		},
 		{
 			Name:  "validate",
@@ -697,6 +775,7 @@ func allSchemaCommands() []schemaCommand {
 			Flags: []schemaFlag{
 				{Name: "format", Type: "string", Default: "json", Description: "output format: json or sarif (SARIF 2.1.0)"},
 				promote,
+				citations,
 				{Name: "exit-zero", Type: "bool", Default: "false", Description: "suppress exit 1 for validation findings, including promoted warnings (for CI steps that upload findings after the run)"},
 			},
 			Args:      []schemaArg{{Name: "bundle", Required: true}},
@@ -710,18 +789,21 @@ func allSchemaCommands() []schemaCommand {
 			Flags: []schemaFlag{
 				{Name: "format", Type: "string", Default: "json", Description: "output format: json or sarif (SARIF 2.1.0)"},
 				promote,
+				citations,
 			},
 			Args:      []schemaArg{{Name: "bundle", Required: true}},
 			Stdout:    "json|sarif",
 			ExitCodes: []int{cerr.ExitCodeOK, cerr.ExitCodeValidation, cerr.ExitCodeIO, cerr.ExitCodeUsage},
 		},
 		{
-			Name:      "index",
-			Short:     "Generate index.md files (progressive disclosure)",
-			Long:      "Writes index.md into every directory containing concept documents, providing progressive disclosure per OKF spec §6.",
-			Args:      []schemaArg{{Name: "bundle", Required: true}},
-			Stdout:    "json",
-			ExitCodes: []int{cerr.ExitCodeOK, cerr.ExitCodeValidation, cerr.ExitCodeIO, cerr.ExitCodeUsage},
+			Name:        "index",
+			SideEffects: &fileEffects{WritesFiles: true, OverwritesExisting: true, Targets: []string{"index.md", "**/index.md"}, Unless: "--dry-run"},
+			Flags:       []schemaFlag{{Name: "dry-run", Type: "bool", Default: "false", Description: "preview create, overwrite and unchanged paths without writing"}},
+			Short:       "Generate index.md files (progressive disclosure)",
+			Long:        "Overwrites existing indexes, including hand-written content. Preview with --dry-run. Writes index.md into every directory containing concept documents, providing progressive disclosure per OKF spec §6.",
+			Args:        []schemaArg{{Name: "bundle", Required: true}},
+			Stdout:      "json",
+			ExitCodes:   []int{cerr.ExitCodeOK, cerr.ExitCodeValidation, cerr.ExitCodeIO, cerr.ExitCodeUsage},
 		},
 		{
 			Name:      "list",
@@ -744,9 +826,11 @@ func allSchemaCommands() []schemaCommand {
 		},
 		{
 			Name:  "search",
-			Short: "Search concepts by tag, type, or text",
-			Long:  "Filters concepts in a bundle by tag (--tag), frontmatter type (--type), or full-text search in title, description, and body (--text). Multiple filters are AND-combined. With no filters, returns all concepts.",
+			Short: "Search by tag, type, text, --status or --stale",
+			Long:  "Filters concepts in a bundle by tag (--tag), frontmatter type (--type), or full-text search in title, description, and body (--text). Use --status for lifecycle state and --stale for expired concepts. Multiple filters are AND-combined. With no filters, returns all concepts.",
 			Flags: []schemaFlag{
+				{Name: "status", Type: "string", Values: statuses(), Description: "match lifecycle status (absent means stable)"},
+				{Name: "stale", Type: "bool", Default: "false", Description: "only concepts at or past stale_after"},
 				{Name: "tag", Type: "string", Default: "", Description: "filter by tag (case-insensitive)"},
 				{Name: "type", Type: "string", Default: "", Description: "filter by frontmatter type (case-insensitive)"},
 				{Name: "text", Type: "string", Default: "", Description: "full-text search in title, description, and body (case-insensitive)"},
