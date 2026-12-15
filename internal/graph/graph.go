@@ -5,6 +5,7 @@ package graph
 
 import (
 	"fmt"
+	"iter"
 	"sort"
 	"strings"
 
@@ -45,28 +46,7 @@ func Build(b *bundle.Bundle) *Graph {
 
 	edgeSet := make(map[string]bool) // "from\x00to" dedup
 	for _, c := range b.Concepts {
-		// Collect body links and frontmatter links, then process them
-		// uniformly. The edgeSet dedup handles overlaps.
-		bodyLinks := validate.ExtractLinks(c.Body)
-		fmLinks := validate.ExtractFrontmatterLinks(c.Frontmatter.Links)
-		pathRefs := pathValuedRefs(c)
-		links := make([]validate.Link, 0, len(bodyLinks)+len(fmLinks)+len(pathRefs))
-		links = append(links, bodyLinks...)
-		links = append(links, fmLinks...)
-		links = append(links, pathRefs...)
-		for _, link := range links {
-			target := resolveLink(c.ID, link)
-			if target != "" && !b.HasConcept(target) {
-				// Bare root-relative fallback: contract paths in the wild (and
-				// in the spec's §10.2 example) omit the leading slash. The
-				// bundle-root interpretation only differs for relative links.
-				if rootTarget := resolveLink("", link); rootTarget != "" && b.HasConcept(rootTarget) {
-					target = rootTarget
-				}
-			}
-			if target == "" || target == c.ID || !b.HasConcept(target) {
-				continue // skip external, unresolved, self, and dangling links
-			}
+		for target := range Targets(b, c) {
 			key := c.ID + "\x00" + target
 			if !edgeSet[key] {
 				edgeSet[key] = true
@@ -125,8 +105,35 @@ func appendUnique(slice []string, val string) []string {
 	return append(slice, val)
 }
 
-func resolveLink(fromConceptID string, link validate.Link) string {
-	return validate.ResolveLink(fromConceptID, link)
+// Targets yields resolved, non-self concept IDs for body and frontmatter
+// references. A target may occur more than once.
+func Targets(b *bundle.Bundle, c *concept.Concept) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		bodyLinks := validate.ExtractLinks(c.Body)
+		fmLinks := validate.ExtractFrontmatterLinks(c.Frontmatter.Links)
+		pathRefs := pathValuedRefs(c)
+		links := make([]validate.Link, 0, len(bodyLinks)+len(fmLinks)+len(pathRefs))
+		links = append(links, bodyLinks...)
+		links = append(links, fmLinks...)
+		links = append(links, pathRefs...)
+		for _, link := range links {
+			target := validate.ResolveLink(c.ID, link)
+			if target != "" && !b.HasConcept(target) {
+				// Bare root-relative fallback: contract paths in the wild (and
+				// in the spec's §10.2 example) omit the leading slash. The
+				// bundle-root interpretation only differs for relative links.
+				if rootTarget := validate.ResolveLink("", link); rootTarget != "" && b.HasConcept(rootTarget) {
+					target = rootTarget
+				}
+			}
+			if target == "" || target == c.ID || !b.HasConcept(target) {
+				continue // skip external, unresolved, self, and dangling links
+			}
+			if !yield(target) {
+				return
+			}
+		}
+	}
 }
 
 // pathValuedRefs collects the path-valued frontmatter fields of OKF §6.2 that

@@ -3,7 +3,7 @@ package backlinks
 
 import (
 	"github.com/okfcli/okf/internal/bundle"
-	"github.com/okfcli/okf/internal/validate"
+	"github.com/okfcli/okf/internal/graph"
 )
 
 // Backlinks returns the IDs of all concepts that link to the given concept ID.
@@ -18,13 +18,7 @@ func Backlinks(b *bundle.Bundle, conceptID string) []string {
 	var results []string
 
 	for _, c := range b.Concepts {
-		if c.ID == conceptID {
-			continue // don't self-report
-		}
-		bodyLinks := validate.ExtractLinks(c.Body)
-		fmLinks := validate.ExtractFrontmatterLinks(c.Frontmatter.Links)
-		for _, link := range append(bodyLinks, fmLinks...) {
-			target := validate.ResolveLink(c.ID, link)
+		for target := range graph.Targets(b, c) {
 			if target == conceptID {
 				if !seen[c.ID] {
 					seen[c.ID] = true

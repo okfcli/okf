@@ -760,7 +760,7 @@ func allSchemaCommands() []schemaCommand {
 		{
 			Name:  "backlinks",
 			Short: "List concepts that link to a given concept",
-			Long:  "Returns the IDs of all concepts in the bundle that contain a markdown link to the specified concept. Deduplicates multiple links from the same source.",
+			Long:  "Returns the IDs of other concepts that reference the specified concept via Markdown, frontmatter links, sources[].resource, computation, executor.resource, or attester.resource. Each source appears once.",
 			Args: []schemaArg{
 				{Name: "bundle", Required: true},
 				{Name: "concept-id", Required: true},
@@ -771,7 +771,7 @@ func allSchemaCommands() []schemaCommand {
 		{
 			Name:      "graph",
 			Short:     "Print cross-link graph statistics",
-			Long:      "Builds the directed cross-link graph from concept markdown links and prints nodes, edges, and summary statistics.",
+			Long:      "Builds the directed graph from the same Markdown and frontmatter references as backlinks and prints nodes, edges, and summary statistics.",
 			Args:      []schemaArg{{Name: "bundle", Required: true}},
 			Stdout:    "json",
 			ExitCodes: []int{cerr.ExitCodeOK, cerr.ExitCodeValidation, cerr.ExitCodeIO, cerr.ExitCodeUsage},
