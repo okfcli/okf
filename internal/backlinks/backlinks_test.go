@@ -3,6 +3,7 @@ package backlinks
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"testing"
 
@@ -108,6 +109,27 @@ func TestBacklinks_FrontmatterLinks(t *testing.T) {
 	}
 	if links[0] != "a" {
 		t.Errorf("got %s, want a", links[0])
+	}
+}
+
+func TestBacklinks_PathReferences(t *testing.T) {
+	b := testBundle(t, map[string]string{
+		"alpha.md":       "---\ntype: T\nsources: [{resource: /alpha.md}]\n---\n",
+		"delta.md":       "---\ntype: T\n---\n[Prior](/alpha.md)",
+		"echo.md":        "---\ntype: T\nsources: [{resource: /alpha.md}]\n---\n",
+		"both.md":        "---\ntype: T\nsources: [{resource: /alpha.md}]\n---\n[Prior](/alpha.md)",
+		"nested/calc.md": "---\ntype: T\ncomputation: alpha.md\n---\n",
+		"executor.md":    "---\ntype: T\nexecutor: {resource: /alpha.md}\n---\n",
+		"attester.md":    "---\ntype: T\nattester: {resource: /alpha.md}\n---\n",
+		"local/alpha.md": "---\ntype: T\n---\n",
+		"local/ref.md":   "---\ntype: T\nsources: [{resource: alpha.md}]\n---\n",
+	})
+
+	got := Backlinks(b, "alpha")
+	sort.Strings(got)
+	want := []string{"attester", "both", "delta", "echo", "executor", "nested/calc"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
