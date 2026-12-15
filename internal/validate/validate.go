@@ -50,11 +50,19 @@ func (r *Report) HasErrors() bool { return r.Errors > 0 }
 
 // Validate runs all checks against a bundle and returns a report.
 func Validate(b *bundle.Bundle) *Report {
+	return ValidateWithOptions(b, Options{})
+}
+
+// Options enables additional checks without changing default conformance.
+type Options struct{ StrictCitations bool }
+
+// ValidateWithOptions applies the requested policy to the bundle.
+func ValidateWithOptions(b *bundle.Bundle, opts Options) *Report {
 	r := &Report{}
 	for _, c := range b.Concepts {
 		validateFrontmatter(r, c)
 		validateBody(r, c)
-		validateV02(r, b, c)
+		validateV02(r, b, c, opts)
 	}
 	validateLinks(r, b)
 	validateReserved(r, b)
@@ -67,32 +75,32 @@ func validateFrontmatter(r *Report, c *concept.Concept) {
 
 	// type is REQUIRED (OKF spec §4.1)
 	if strings.TrimSpace(fm.Type) == "" {
-		r.add(c.ID, RuleTypeRequired, SeverityError, "frontmatter: 'type' is required (OKF §4.1)")
+		r.add(c.ID, RuleTypeRequired, "frontmatter: 'type' is required (OKF §4.1)")
 	}
 
 	// Recommended fields (OKF spec §4.1)
 	if fm.Title == "" {
-		r.add(c.ID, RuleTitleRecommended, SeverityWarning, "frontmatter: 'title' is recommended")
+		r.add(c.ID, RuleTitleRecommended, "frontmatter: 'title' is recommended")
 	}
 	if fm.Description == "" {
-		r.add(c.ID, RuleDescriptionRecommended, SeverityWarning, "frontmatter: 'description' is recommended")
+		r.add(c.ID, RuleDescriptionRecommended, "frontmatter: 'description' is recommended")
 	}
 	if len(fm.Tags) == 0 {
-		r.add(c.ID, RuleTagsRecommended, SeverityWarning, "frontmatter: 'tags' is recommended (empty or missing)")
+		r.add(c.ID, RuleTagsRecommended, "frontmatter: 'tags' is recommended (empty or missing)")
 	}
 
 	// timestamp, if present, should be a valid ISO 8601 datetime.
 	// YAML already parses it into time.Time; a zero value with a non-empty
 	// raw would indicate a parse issue, but we accept zero as "not set".
 	if !fm.Timestamp.IsZero() && fm.Timestamp.After(time.Now().Add(24*365*time.Hour)) {
-		r.add(c.ID, RuleTimestampFuture, SeverityWarning, "frontmatter: 'timestamp' is more than a year in the future")
+		r.add(c.ID, RuleTimestampFuture, "frontmatter: 'timestamp' is more than a year in the future")
 	}
 }
 
 // validateBody checks the markdown body for structural issues.
 func validateBody(r *Report, c *concept.Concept) {
 	if strings.TrimSpace(c.Body) == "" {
-		r.add(c.ID, RuleBodyEmpty, SeverityWarning, "body is empty - structural markdown is recommended (OKF §4.2)")
+		r.add(c.ID, RuleBodyEmpty, "body is empty - structural markdown is recommended (OKF §4.2)")
 	}
 }
 
@@ -136,11 +144,11 @@ func validateLinks(r *Report, b *bundle.Bundle) {
 				// regardless of fromConceptID), so an already-absolute broken
 				// link correctly falls through to the plain message below.
 				if absTarget := resolveLink("", link); absTarget != "" && absTarget != target && (b.HasConcept(absTarget) || b.HasReserved(absTarget)) {
-					r.add(c.ID, RuleLinkBroken, SeverityWarning, fmt.Sprintf(
+					r.add(c.ID, RuleLinkBroken, fmt.Sprintf(
 						"broken link: [%s] -> %s (relative links resolve from the current concept's directory; use /%s%s for an absolute path)",
 						link.Text, link.Target, absTarget, fragmentOf(link.Target)))
 				} else {
-					r.add(c.ID, RuleLinkBroken, SeverityWarning, fmt.Sprintf(
+					r.add(c.ID, RuleLinkBroken, fmt.Sprintf(
 						"broken link: [%s] -> %s (concept %s not found)",
 						link.Text, link.Target, target))
 				}
@@ -297,7 +305,8 @@ func normalizePath(p string) string {
 	return strings.Join(parts, "/")
 }
 
-func (r *Report) add(id, rule string, sev Severity, msg string) {
+func (r *Report) add(id, rule string, msg string) {
+	sev := ruleSeverity(rule)
 	r.Findings = append(r.Findings, Finding{ConceptID: id, RuleID: rule, Severity: sev, Message: msg})
 	switch sev {
 	case SeverityError:

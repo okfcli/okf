@@ -4,6 +4,8 @@
 package index
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -18,6 +20,38 @@ import (
 // that contains concept documents. Existing index.md files are overwritten.
 // The bundle root itself gets an index.md too.
 func Generate(root string) error {
+	return walkIndexes(root, func(path string, content []byte) error { return os.WriteFile(path, content, 0644) })
+}
+
+// Change describes one index that Generate would write.
+type Change struct {
+	Path   string `json:"path"`
+	Action string `json:"action"`
+}
+
+// Preview renders the same indexes as Generate without modifying the bundle.
+func Preview(root string) ([]Change, error) {
+	changes := []Change{}
+	err := walkIndexes(root, func(path string, content []byte) error {
+		old, err := os.ReadFile(path)
+		action := "overwrite"
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			action = "create"
+		case err != nil:
+			return err
+		case bytes.Equal(content, old):
+			action = "unchanged"
+		}
+		changes = append(changes, Change{path, action})
+		return nil
+	})
+	return changes, err
+}
+
+type indexVisitor func(string, []byte) error
+
+func walkIndexes(root string, visit indexVisitor) error {
 	absRoot, err := filepath.Abs(root)
 	if err != nil {
 		return err
@@ -33,11 +67,11 @@ func Generate(root string) error {
 		if d.Name() != filepath.Base(absRoot) && strings.HasPrefix(d.Name(), ".") {
 			return filepath.SkipDir
 		}
-		return generateForDir(absRoot, path)
+		return generateForDir(absRoot, path, visit)
 	})
 }
 
-func generateForDir(root, dir string) error {
+func generateForDir(root, dir string, visit indexVisitor) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return err
@@ -118,7 +152,7 @@ func generateForDir(root, dir string) error {
 	}
 
 	indexPath := filepath.Join(dir, "index.md")
-	return os.WriteFile(indexPath, []byte(sb.String()), 0644)
+	return visit(indexPath, []byte(sb.String()))
 }
 
 // rootOKFVersion reads an existing root index.md and returns its declared

@@ -62,7 +62,8 @@ okf list ./bundles/catalog                            # what's in here?
 okf lint ./bundles/catalog                            # what's missing recommended fields?
 okf graph ./bundles/catalog                           # find orphan concepts (isolated nodes)
 okf search ./bundles/catalog --type Table             # filter by type
-okf search ./bundles/catalog --text "deprecated"      # find stale concepts
+okf search ./bundles/catalog --status deprecated      # find retired concepts
+okf search ./bundles/catalog --stale                  # find expired concepts
 okf backlinks ./bundles/catalog tables/users           # who depends on this concept?
 okf show ./bundles/catalog tables/users               # read the full concept content
 ```
@@ -139,18 +140,46 @@ okf search ./bundles/team --tag auth                  # find related concepts
 
 Progressive disclosure (index.md) lets the agent navigate level by level instead of loading the entire bundle.
 
+## Authoring and checking a bundle
+
+Run `okf describe ./bundle` to find local type and tag names. Use
+`okf schema concept` for field conventions and `okf template --type Table`
+for a draft. The template command returns JSON and writes no files. Replace
+placeholders with verified facts. Keep unknown fields when editing and only
+record a human verification after review.
+
+For per-claim citations, match the Markdown footnote label to a stable
+`sources[].id`. By default, concepts without source IDs can use ordinary
+Markdown footnotes. To check every footnote and fail CI on unmatched labels,
+run the following command.
+
+```bash
+okf validate ./bundle --strict-citations --promote okf/sources/footnote-unmatched
+```
+
+The same flags work with `lint`. Strict citations alone add warnings. The
+rule catalog and JSON findings include suggestions where available.
+
+Before regenerating navigation, run `okf index ./bundle --dry-run`. Each
+entry reports `create`, `overwrite` or `unchanged`. Review every overwrite
+for hand-written content. Running without the flag replaces those files.
+
 ## Commands
 
 | Command | Description |
 |---------|-------------|
-| `okf schema [command]` | Print machine-readable CLI metadata as JSON |
+| `okf schema [command]` | Print machine-readable CLI metadata, including file writes |
+| `okf schema concept` | Inspect OKF 0.2 authoring fields and a citation example |
+| `okf schema rules` | List validation rules, severities and available suggestions |
+| `okf describe <bundle>` | Count concepts by type, tag, status and trust tier |
+| `okf template [--type <name>]` | Return a draft in the JSON `markdown` field |
 | `okf init <bundle>` | Create a new empty OKF bundle |
-| `okf validate <bundle> [--promote <rule-id>]... [--format json\|sarif] [--exit-zero]` | Validate a bundle against the OKF spec (exit 1 on errors or promoted warnings) |
-| `okf lint <bundle> [--promote <rule-id>]... [--format json\|sarif]` | Check recommended fields and style (warnings only) |
-| `okf index <bundle>` | Generate index.md files (progressive disclosure) |
+| `okf validate <bundle> [--strict-citations] [--promote <rule-id>]... [--format json\|sarif] [--exit-zero]` | Validate a bundle against the OKF spec (exit 1 on errors or promoted warnings) |
+| `okf lint <bundle> [--strict-citations] [--promote <rule-id>]... [--format json\|sarif]` | Check recommended fields and style (warnings only) |
+| `okf index <bundle> [--dry-run]` | Generate or preview index.md files |
 | `okf list <bundle>` | List all concepts with ID, type, title, status, trust tier |
 | `okf show <bundle> <concept-id>` | Show a single concept's full content as JSON |
-| `okf search <bundle> [--tag] [--type] [--text]` | Search concepts by tag, type, or text |
+| `okf search <bundle> [--tag] [--type] [--text] [--status] [--stale]` | Combine content and lifecycle filters |
 | `okf backlinks <bundle> <concept-id>` | List concepts that link to a given concept |
 | `okf graph <bundle>` | Print cross-link graph with nodes, edges, and stats |
 | `okf version` | Print version |
@@ -226,7 +255,7 @@ All four reference bundles in the upstream repository (acme_retail, crypto_bitco
 
 Early development. The CLI surface is functional:
 
-- `schema`, `init`, `validate`, `lint`, `index`, `list`, `show`, `search`, `backlinks`, `graph`, `version`
+- `schema`, `describe`, `template`, `init`, `validate`, `lint`, `index`, `list`, `show`, `search`, `backlinks`, `graph`, `version`
 
 Planned:
 

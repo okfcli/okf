@@ -3,6 +3,7 @@ package search
 
 import (
 	"strings"
+	"time"
 
 	"github.com/okfcli/okf/internal/bundle"
 	"github.com/okfcli/okf/internal/concept"
@@ -10,16 +11,25 @@ import (
 
 // Filters holds optional filter criteria. Empty fields match everything.
 type Filters struct {
-	Tag  string // match if concept has this tag
-	Type string // match if concept frontmatter type equals this
-	Text string // match if text appears in title, description, or body (case-insensitive)
+	Status string `json:",omitempty"`
+	Stale  bool   `json:",omitempty"`
+	Tag    string // match if concept has this tag
+	Type   string // match if concept frontmatter type equals this
+	Text   string // match if text appears in title, description, or body (case-insensitive)
 }
 
 // Search returns concepts matching all provided filters.
 // Empty filters return all concepts.
 func Search(b *bundle.Bundle, f Filters) []*concept.Concept {
+	now := time.Now()
 	var results []*concept.Concept
 	for _, c := range b.Concepts {
+		if f.Status != "" && c.Frontmatter.EffectiveStatus() != f.Status {
+			continue
+		}
+		if f.Stale && !c.Frontmatter.IsStale(now) {
+			continue
+		}
 		if !matchTag(c, f.Tag) {
 			continue
 		}
