@@ -22,7 +22,7 @@ func conceptSchema() map[string]any {
 		"required":       []string{"type"},
 		"recommended":    []string{"title", "description", "resource", "tags"},
 		"reserved_files": []string{"index.md", "log.md"},
-		"extensions":     "Preserve unknown frontmatter fields.",
+		"extensions":     "Preserve unknown frontmatter fields. show and list expose them under extra when present.",
 		"fields": map[string]any{
 			"type":         map[string]string{"type": "string", "description": "Nonempty, open vocabulary. Reuse types from okf describe."},
 			"title":        "string",

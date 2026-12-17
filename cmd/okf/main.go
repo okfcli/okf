@@ -12,7 +12,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -398,15 +400,9 @@ func runGraph(args []string) {
 func runList(args []string) {
 	b := mustBundle("list", args)
 
-	concepts := make([]map[string]string, 0, len(b.Concepts))
+	concepts := make([]map[string]any, 0, len(b.Concepts))
 	for _, c := range b.Concepts {
-		concepts = append(concepts, map[string]string{
-			"id":         c.ID,
-			"type":       c.Frontmatter.Type,
-			"title":      c.Frontmatter.Title,
-			"status":     c.Frontmatter.EffectiveStatus(),
-			"trust_tier": c.Frontmatter.TrustTier(),
-		})
+		concepts = append(concepts, listConcept(c))
 	}
 
 	outputJSON(map[string]any{
@@ -415,6 +411,20 @@ func runList(args []string) {
 		"concepts": concepts,
 		"count":    len(b.Concepts),
 	})
+}
+
+func listConcept(c *concept.Concept) map[string]any {
+	row := map[string]any{
+		"id":         c.ID,
+		"type":       c.Frontmatter.Type,
+		"title":      c.Frontmatter.Title,
+		"status":     c.Frontmatter.EffectiveStatus(),
+		"trust_tier": c.Frontmatter.TrustTier(),
+	}
+	if len(c.Frontmatter.Extensions) > 0 {
+		row["extra"] = normalizeExtra(c.Frontmatter.Extensions)
+	}
+	return row
 }
 
 // --- show ---
@@ -432,6 +442,14 @@ func runShow(args []string) {
 		exitErr(cerr.Validation("%s", err))
 	}
 
+	outputJSON(map[string]any{
+		"command": "show",
+		"bundle":  b.Root,
+		"concept": showConcept(c, time.Now()),
+	})
+}
+
+func showConcept(c *concept.Concept, now time.Time) map[string]any {
 	var tags []string
 	if c.Frontmatter.Tags != nil {
 		tags = c.Frontmatter.Tags
@@ -451,7 +469,7 @@ func runShow(args []string) {
 		// branch on them without probing for key existence.
 		"status":     fm.EffectiveStatus(),
 		"trust_tier": fm.TrustTier(),
-		"stale":      fm.IsStale(time.Now()),
+		"stale":      fm.IsStale(now),
 	}
 	if fm.Generated != nil {
 		out["generated"] = map[string]any{"by": fm.Generated.By, "at": fm.Generated.At}
@@ -515,12 +533,90 @@ func runShow(args []string) {
 	if fm.Attester != nil {
 		out["attester"] = map[string]any{"resource": fm.Attester.Resource}
 	}
+	if len(fm.Extensions) > 0 {
+		out["extra"] = normalizeExtra(fm.Extensions)
+	}
+	return out
+}
 
-	outputJSON(map[string]any{
-		"command": "show",
-		"bundle":  b.Root,
-		"concept": out,
-	})
+// normalizeExtra recursively converts YAML-decoded frontmatter extensions into
+// JSON-safe values so encoding/json never fails on non-string map keys
+// (map[any]any), non-finite floats (.nan/.inf), or time.Time values.
+func normalizeExtra(ext map[string]any) map[string]any {
+	out := make(map[string]any, len(ext))
+	for k, v := range ext {
+		out[k] = normalizeJSONValue(v)
+	}
+	return out
+}
+
+func normalizeJSONValue(v any) any {
+	switch x := v.(type) {
+	case nil:
+		return nil
+	case map[string]any:
+		if x == nil {
+			return nil
+		}
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = normalizeJSONValue(val)
+		}
+		return out
+	case map[any]any:
+		if x == nil {
+			return nil
+		}
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			if _, ok := k.(string); !ok {
+				out[formatMapKey(k)] = normalizeJSONValue(val)
+			}
+		}
+		for k, val := range x {
+			if s, ok := k.(string); ok {
+				out[s] = normalizeJSONValue(val)
+			}
+		}
+		return out
+	case []any:
+		if x == nil {
+			return nil
+		}
+		out := make([]any, len(x))
+		for i, item := range x {
+			out[i] = normalizeJSONValue(item)
+		}
+		return out
+	case time.Time:
+		return x.Format(time.RFC3339Nano)
+	case float64:
+		if math.IsNaN(x) || math.IsInf(x, 0) {
+			return strconv.FormatFloat(x, 'g', -1, 64)
+		}
+		return x
+	case float32:
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return strconv.FormatFloat(f, 'g', -1, 32)
+		}
+		return x
+	default:
+		return v
+	}
+}
+
+func formatMapKey(k any) string {
+	switch x := k.(type) {
+	case nil:
+		return "null"
+	case string:
+		return x
+	case time.Time:
+		return x.Format(time.RFC3339Nano)
+	default:
+		return fmt.Sprint(x)
+	}
 }
 
 // --- search ---
@@ -808,7 +904,7 @@ func allSchemaCommands() []schemaCommand {
 		{
 			Name:      "list",
 			Short:     "List all concepts in the bundle",
-			Long:      "Lists every concept document with its ID, type, title, lifecycle status, and trust tier (unverified, machine-confirmed, or human-reviewed).",
+			Long:      "Lists every concept document with its ID, type, title, lifecycle status, trust tier (unverified, machine-confirmed, or human-reviewed), and unrecognized top-level frontmatter keys under extra when present.",
 			Args:      []schemaArg{{Name: "bundle", Required: true}},
 			Stdout:    "json",
 			ExitCodes: []int{cerr.ExitCodeOK, cerr.ExitCodeValidation, cerr.ExitCodeIO, cerr.ExitCodeUsage},
@@ -816,7 +912,7 @@ func allSchemaCommands() []schemaCommand {
 		{
 			Name:  "show",
 			Short: "Show a single concept's full content",
-			Long:  "Returns the concept's ID, file path, frontmatter (type, title, description, resource, tags), trust and lifecycle state (status, trust_tier, stale, generated, verified, stale_after), provenance (sources, usage_window), the Attested Computation contract when present (runtime, parameters, computation, executor, attester), and markdown body as JSON.",
+			Long:  "Returns the concept's ID, file path, frontmatter (type, title, description, resource, tags), trust and lifecycle state (status, trust_tier, stale, generated, verified, stale_after), provenance (sources, usage_window), the Attested Computation contract when present (runtime, parameters, computation, executor, attester), unrecognized top-level frontmatter keys under extra when present, and markdown body as JSON.",
 			Args: []schemaArg{
 				{Name: "bundle", Required: true},
 				{Name: "concept-id", Required: true},
