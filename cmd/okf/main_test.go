@@ -3,12 +3,15 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/okfcli/okf/internal/cerr"
 )
@@ -310,5 +313,310 @@ func TestE2E_PromoteStaleOnlyOnSchedule(t *testing.T) {
 	weekly, code := runOKF(t, "validate", dir, "--promote", "okf/lifecycle/stale")
 	if code != cerr.ExitCodeValidation || weekly != out {
 		t.Errorf("scheduled check: got %d: %s", code, weekly)
+	}
+}
+
+// --- issue #35: show/list expose unrecognized top-level frontmatter under extra ---
+
+func TestNormalizeExtra(t *testing.T) {
+	when := time.Date(2026, 8, 15, 10, 30, 0, 500000000, time.UTC)
+	farFuture := time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)
+	input := map[string]any{
+		"scalar": "ok",
+		"time":   when,
+		"future": farFuture,
+		"nan":    math.NaN(),
+		"pinf":   math.Inf(1),
+		"ninf":   math.Inf(-1),
+		"f32nan": float32(math.NaN()),
+		"nil":    nil,
+		"nilmap": map[string]any(nil),
+		"nilany": map[any]any(nil),
+		"nilseq": []any(nil),
+		"empty":  map[string]any{},
+		"list":   []any{map[any]any{1: "int", "1": "str", true: "yes", nil: "none", when: "ts"}, math.Inf(1)},
+	}
+
+	got := normalizeExtra(input)
+	raw, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("json.Marshal(normalizeExtra(...)) failed: %v", err)
+	}
+
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal failed: %v", err)
+	}
+	want := map[string]any{
+		"scalar": "ok",
+		"time":   "2026-08-15T10:30:00.5Z",
+		"future": "10000-01-01T00:00:00Z",
+		"nan":    "NaN",
+		"pinf":   "+Inf",
+		"ninf":   "-Inf",
+		"f32nan": "NaN",
+		"nil":    nil,
+		"nilmap": nil,
+		"nilany": nil,
+		"nilseq": nil,
+		"empty":  map[string]any{},
+		"list": []any{
+			map[string]any{
+				"1":                      "str",
+				"true":                   "yes",
+				"null":                   "none",
+				"2026-08-15T10:30:00.5Z": "ts",
+			},
+			"+Inf",
+		},
+	}
+	if !reflect.DeepEqual(decoded, want) {
+		t.Errorf("normalized JSON = %#v,\nwant %#v", decoded, want)
+	}
+	// Ensure input map was not mutated in place.
+	if _, ok := input["time"].(time.Time); !ok {
+		t.Errorf("input[time] was mutated to %T", input["time"])
+	}
+}
+
+func TestE2E_ShowAndListExposeExtraFrontmatter(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "policies", "retention.md"), `---
+type: Policy
+title: Data Retention
+description: Governs retention windows for analytics tables.
+tags: [governance, compliance]
+status: stable
+stale_after: 2099-01-01
+domain: compliance
+cadence: volatile
+fixity_sha256: e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+handbook_reviewed: 2026-08-15
+reviewed_at: 2026-08-15T14:30:00Z
+priority: 2
+confidence: 0.95
+frozen: true
+owners: [alice, bob]
+empty_list: []
+empty_map: {}
+decision:
+  id: ADR-042
+  state: accepted
+  kind: governance
+  supersedes: [ADR-010, ADR-011]
+  superseded_by: null
+  decided_on: 2026-08-10
+  governs:
+    - /tables/users.md
+---
+
+Retention rules for analytics data.
+`)
+	writeFile(t, filepath.Join(dir, "tables", "users.md"), `---
+type: Table
+title: Users
+description: Core user accounts table.
+resource: bigquery://proj/ds/users
+tags: [users]
+status: stable
+stale_after: 2099-01-01
+generated:
+  by: process:catalog-sync
+  at: 2026-08-01T00:00:00Z
+verified:
+  by: human:alice
+  at: 2026-08-02T00:00:00Z
+sources:
+  - id: schema
+    resource: https://example.org/users
+---
+
+One row per user.
+`)
+
+	wantExtra := map[string]any{
+		"domain":            "compliance",
+		"cadence":           "volatile",
+		"fixity_sha256":     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+		"handbook_reviewed": "2026-08-15",
+		"reviewed_at":       "2026-08-15T14:30:00Z",
+		"priority":          float64(2),
+		"confidence":        0.95,
+		"frozen":            true,
+		"owners":            []any{"alice", "bob"},
+		"empty_list":        []any{},
+		"empty_map":         map[string]any{},
+		"decision": map[string]any{
+			"id":            "ADR-042",
+			"state":         "accepted",
+			"kind":          "governance",
+			"supersedes":    []any{"ADR-010", "ADR-011"},
+			"superseded_by": nil,
+			"decided_on":    "2026-08-10",
+			"governs":       []any{"/tables/users.md"},
+		},
+	}
+
+	// 1. show on concept with custom frontmatter exposes extra and omits spec keys from extra.
+	out, code := runOKF(t, "show", dir, "policies/retention")
+	if code != 0 {
+		t.Fatalf("show policies/retention exit %d: %s", code, out)
+	}
+	var showWithExtra struct {
+		Concept map[string]any `json:"concept"`
+	}
+	if err := json.Unmarshal([]byte(out), &showWithExtra); err != nil {
+		t.Fatalf("bad show json %q: %v", out, err)
+	}
+	gotExtra, ok := showWithExtra.Concept["extra"].(map[string]any)
+	if !ok {
+		t.Fatalf("show concept.extra missing or wrong type: %#v", showWithExtra.Concept["extra"])
+	}
+	if !reflect.DeepEqual(gotExtra, wantExtra) {
+		t.Errorf("show concept.extra =\n%#v\nwant:\n%#v", gotExtra, wantExtra)
+	}
+	for _, specKey := range []string{"type", "title", "description", "tags", "status", "stale_after"} {
+		if _, leaked := gotExtra[specKey]; leaked {
+			t.Errorf("recognized spec key %q leaked into show extra", specKey)
+		}
+	}
+
+	// 2. show on concept with only spec frontmatter omits extra completely.
+	out, code = runOKF(t, "show", dir, "tables/users")
+	if code != 0 {
+		t.Fatalf("show tables/users exit %d: %s", code, out)
+	}
+	var showPlain struct {
+		Concept map[string]any `json:"concept"`
+	}
+	if err := json.Unmarshal([]byte(out), &showPlain); err != nil {
+		t.Fatalf("bad show json %q: %v", out, err)
+	}
+	if _, exists := showPlain.Concept["extra"]; exists {
+		t.Errorf("show tables/users unexpectedly included extra: %#v", showPlain.Concept["extra"])
+	}
+
+	// 3. list exposes extra on the custom concept's row and omits it on the plain concept's row.
+	out, code = runOKF(t, "list", dir)
+	if code != 0 {
+		t.Fatalf("list exit %d: %s", code, out)
+	}
+	var listResp struct {
+		Concepts []map[string]any `json:"concepts"`
+		Count    int              `json:"count"`
+	}
+	if err := json.Unmarshal([]byte(out), &listResp); err != nil {
+		t.Fatalf("bad list json %q: %v", out, err)
+	}
+	if listResp.Count != 2 || len(listResp.Concepts) != 2 {
+		t.Fatalf("list count = %d (len %d), want 2", listResp.Count, len(listResp.Concepts))
+	}
+	rowsByID := map[string]map[string]any{}
+	for _, row := range listResp.Concepts {
+		id, _ := row["id"].(string)
+		rowsByID[id] = row
+	}
+	listExtra, ok := rowsByID["policies/retention"]["extra"].(map[string]any)
+	if !ok {
+		t.Fatalf("list policies/retention extra missing or wrong type: %#v", rowsByID["policies/retention"])
+	}
+	if !reflect.DeepEqual(listExtra, wantExtra) {
+		t.Errorf("list policies/retention extra =\n%#v\nwant:\n%#v", listExtra, wantExtra)
+	}
+	if _, exists := rowsByID["tables/users"]["extra"]; exists {
+		t.Errorf("list tables/users unexpectedly included extra: %#v", rowsByID["tables/users"]["extra"])
+	}
+
+	// 4. validate behavior is unchanged: custom frontmatter keys remain valid.
+	out, code = runOKF(t, "validate", dir)
+	if code != 0 {
+		t.Fatalf("validate exit %d, want 0: %s", code, out)
+	}
+	var valResp struct {
+		Valid  bool `json:"valid"`
+		Errors int  `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(out), &valResp); err != nil {
+		t.Fatalf("bad validate json %q: %v", out, err)
+	}
+	if !valResp.Valid || valResp.Errors != 0 {
+		t.Errorf("validate = %+v, want valid with 0 errors", valResp)
+	}
+}
+
+func TestE2E_ShowAndListExtraEdgeCases(t *testing.T) {
+	dir := t.TempDir()
+	// Covers YAML non-string map keys (map[any]any), non-finite floats (.nan/.inf),
+	// a custom frontmatter key literally named "extra", and a list of nested maps.
+	writeFile(t, filepath.Join(dir, "edge.md"), `---
+type: Reference
+title: Edge Cases
+extra: literal-extra-value
+codes:
+  200: ok
+  404: not_found
+  true: active
+  null: unset
+score: .nan
+ceiling: .inf
+floor: -.inf
+reviewers:
+  - name: alice
+    date: 2026-08-15
+  - name: bob
+    date: 2026-09-01
+---
+
+Body.
+`)
+
+	wantExtra := map[string]any{
+		"extra": "literal-extra-value",
+		"codes": map[string]any{
+			"200":  "ok",
+			"404":  "not_found",
+			"true": "active",
+			"null": "unset",
+		},
+		"score":   "NaN",
+		"ceiling": "+Inf",
+		"floor":   "-Inf",
+		"reviewers": []any{
+			map[string]any{"name": "alice", "date": "2026-08-15"},
+			map[string]any{"name": "bob", "date": "2026-09-01"},
+		},
+	}
+
+	out, code := runOKF(t, "show", dir, "edge")
+	if code != 0 {
+		t.Fatalf("show edge exit %d: %s", code, out)
+	}
+	var showResp struct {
+		Concept struct {
+			Extra map[string]any `json:"extra"`
+		} `json:"concept"`
+	}
+	if err := json.Unmarshal([]byte(out), &showResp); err != nil {
+		t.Fatalf("bad show json %q: %v", out, err)
+	}
+	if !reflect.DeepEqual(showResp.Concept.Extra, wantExtra) {
+		t.Errorf("show edge extra =\n%#v\nwant:\n%#v", showResp.Concept.Extra, wantExtra)
+	}
+
+	out, code = runOKF(t, "list", dir)
+	if code != 0 {
+		t.Fatalf("list exit %d: %s", code, out)
+	}
+	var listResp struct {
+		Concepts []struct {
+			ID    string         `json:"id"`
+			Extra map[string]any `json:"extra"`
+		} `json:"concepts"`
+	}
+	if err := json.Unmarshal([]byte(out), &listResp); err != nil {
+		t.Fatalf("bad list json %q: %v", out, err)
+	}
+	if len(listResp.Concepts) != 1 || !reflect.DeepEqual(listResp.Concepts[0].Extra, wantExtra) {
+		t.Errorf("list edge concepts = %#v, want extra %#v", listResp.Concepts, wantExtra)
 	}
 }

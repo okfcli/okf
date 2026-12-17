@@ -164,6 +164,9 @@ func ParseBytes(raw []byte, relPath, absPath string) (*Concept, error) {
 	if err := yaml.Unmarshal([]byte(front), &fm); err != nil {
 		return nil, fmt.Errorf("parse frontmatter in %s: %w", relPath, err)
 	}
+	if len(fm.Extensions) > 0 {
+		preserveExtensionTimestamps([]byte(front), fm.Extensions)
+	}
 
 	id := conceptID(relPath)
 	return &Concept{
@@ -173,6 +176,47 @@ func ParseBytes(raw []byte, relPath, absPath string) (*Concept, error) {
 		Body:        body,
 		RawFront:    front,
 	}, nil
+}
+
+// preserveExtensionTimestamps re-decodes unrecognized frontmatter keys with
+// !!timestamp scalars retagged as !!str, so unquoted dates (e.g. 2026-08-15)
+// and datetimes keep their verbatim YAML text instead of becoming time.Time.
+func preserveExtensionTimestamps(front []byte, ext map[string]any) {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(front, &doc); err != nil {
+		return
+	}
+	if !preserveTimestampText(&doc) {
+		return
+	}
+	var raw struct {
+		Extensions map[string]any `yaml:",inline"`
+	}
+	if err := doc.Load(&raw, yaml.WithUniqueKeys(false)); err != nil {
+		return
+	}
+	for k := range ext {
+		if v, ok := raw.Extensions[k]; ok {
+			ext[k] = v
+		}
+	}
+}
+
+func preserveTimestampText(n *yaml.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.Kind == yaml.ScalarNode && n.ShortTag() == "!!timestamp" {
+		n.Tag = "!!str"
+		return true
+	}
+	changed := false
+	for _, child := range n.Content {
+		if preserveTimestampText(child) {
+			changed = true
+		}
+	}
+	return changed
 }
 
 // ParseReserved reads and parses a reserved document (index.md, log.md) from

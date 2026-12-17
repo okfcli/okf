@@ -19,7 +19,7 @@ func checkCLI(t *testing.T, code int, args ...string) string {
 
 func TestDiscovery(t *testing.T) {
 	for _, tc := range []struct{ topic, want string }{
-		{"concept", "sources[].id"}, {"rules", "okf/sources/footnote-unmatched"}, {"index", "overwrites_existing"}, {"init", "writes_files"}, {"validate", "strict-citations"}, {"search", "status"}, {"describe", "bundle"}, {"template", "type"},
+		{"concept", "sources[].id"}, {"rules", "okf/sources/footnote-unmatched"}, {"index", "overwrites_existing"}, {"init", "writes_files"}, {"validate", "strict-citations"}, {"search", "status"}, {"describe", "bundle"}, {"template", "type"}, {"show", "extra"}, {"list", "extra"},
 	} {
 		t.Run(tc.topic, func(t *testing.T) {
 			out := checkCLI(t, 0, "schema", tc.topic)

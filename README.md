@@ -177,8 +177,8 @@ for hand-written content. Running without the flag replaces those files.
 | `okf validate <bundle> [--strict-citations] [--promote <rule-id>]... [--format json\|sarif] [--exit-zero]` | Validate a bundle against the OKF spec (exit 1 on errors or promoted warnings) |
 | `okf lint <bundle> [--strict-citations] [--promote <rule-id>]... [--format json\|sarif]` | Check recommended fields and style (warnings only) |
 | `okf index <bundle> [--dry-run]` | Generate or preview index.md files |
-| `okf list <bundle>` | List all concepts with ID, type, title, status, trust tier |
-| `okf show <bundle> <concept-id>` | Show a single concept's full content as JSON |
+| `okf list <bundle>` | List all concepts with ID, type, title, status, trust tier, and `extra` frontmatter |
+| `okf show <bundle> <concept-id>` | Show a single concept's full content and `extra` frontmatter as JSON |
 | `okf search <bundle> [--tag] [--type] [--text] [--status] [--stale]` | Combine content and lifecycle filters |
 | `okf backlinks <bundle> <concept-id>` | List concepts that link to a given concept |
 | `okf graph <bundle>` | Print cross-link graph with nodes, edges, and stats |
