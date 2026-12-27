@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func writeFiles(t *testing.T, files map[string]string) string {
@@ -56,6 +57,31 @@ func TestGenerate_PreservesRootOkfVersion(t *testing.T) {
 	}
 	if strings.Contains(s, "stale content") {
 		t.Errorf("root index.md body was not regenerated:\n%s", s)
+	}
+}
+
+// Descriptions longer than 80 characters are truncated by rune, never by
+// byte: byte slicing splits multi-byte characters (e.g. Chinese) into
+// invalid UTF-8.
+func TestGenerate_TruncatesDescriptionByRune(t *testing.T) {
+	desc := strings.Repeat("知识", 60) // 120 runes / 360 bytes
+	dir := writeFiles(t, map[string]string{
+		"tables/users.md": "---\ntype: Table\ntitle: Users\ndescription: " + desc + "\n---\n\nbody",
+	})
+	if err := Generate(dir); err != nil {
+		t.Fatalf("Generate: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "tables", "index.md"))
+	if err != nil {
+		t.Fatalf("read index: %v", err)
+	}
+	out := string(got)
+	if !utf8.ValidString(out) {
+		t.Errorf("index.md is not valid UTF-8:\n%s", out)
+	}
+	want := string([]rune(desc)[:77]) + "..."
+	if !strings.Contains(out, want) {
+		t.Errorf("index.md does not contain the rune-truncated description %q:\n%s", want, out)
 	}
 }
 

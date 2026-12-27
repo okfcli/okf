@@ -135,8 +135,10 @@ func generateForDir(root, dir string, visit indexVisitor) error {
 		sb.WriteString("|-------|------|-------------|\n")
 		for _, c := range concepts {
 			desc := c.description
-			if len(desc) > 80 {
-				desc = desc[:77] + "..."
+			// Truncate by rune, not byte: byte slicing splits multi-byte
+			// characters (e.g. Chinese) into invalid UTF-8.
+			if runes := []rune(desc); len(runes) > 80 {
+				desc = string(runes[:77]) + "..."
 			}
 			fmt.Fprintf(&sb, "| [%s](%s) | %s | %s |\n", c.title, c.filename, c.typeName, desc)
 		}
