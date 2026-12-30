@@ -73,6 +73,8 @@ func main() {
 		runInit(rest)
 	case "backlinks":
 		runBacklinks(rest)
+	case "mask":
+		runMask(rest)
 	default:
 		exitErr(cerr.Usage("unknown command: %s", cmd))
 	}
@@ -98,6 +100,7 @@ Commands:
   search <bundle> [filters]  Search by tag, type, text, --status or --stale
   backlinks <bundle> <id>    List concepts that link to a given concept
   graph <bundle>             Print cross-link graph statistics
+  mask <bundle> [--output <dir>]  Find credentials, optionally write a masked copy
   version                     Print version
 
 Validation flags:
@@ -859,6 +862,18 @@ func allSchemaCommands() []schemaCommand {
 			Args:      []schemaArg{{Name: "bundle", Required: true}},
 			Stdout:    "json",
 			ExitCodes: []int{cerr.ExitCodeOK, cerr.ExitCodeValidation, cerr.ExitCodeIO, cerr.ExitCodeUsage},
+		},
+		{
+			Name:        "mask",
+			SideEffects: &fileEffects{WritesFiles: true, Targets: []string{"<output>/"}, Unless: "--output is omitted"},
+			Short:       "Find credentials and optionally write a masked copy",
+			Long:        "Reports the path, line and column (in characters) of every credential in the bundle's text files, never the credential itself. A finding without a line is in the path. Works offline and never changes the bundle. With --output, writes a copy that has REDACTED in place of each credential. skipped lists what was not checked and is not in the copy: hidden files, symbolic links, files that are not UTF-8 text and names that contain a credential. Only known formats are detected, so a count of 0 does not prove that a bundle is safe to share. Exits 0 even with findings.",
+			Flags: []schemaFlag{
+				{Name: "output", Type: "string", Default: "", Description: "directory for the masked copy, must not exist or be inside the bundle"},
+			},
+			Args:      []schemaArg{{Name: "bundle", Required: true}},
+			Stdout:    "json",
+			ExitCodes: []int{cerr.ExitCodeOK, cerr.ExitCodeIO, cerr.ExitCodeUsage},
 		},
 		{
 			Name:      "version",

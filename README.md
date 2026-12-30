@@ -164,6 +164,42 @@ Before regenerating navigation, run `okf index ./bundle --dry-run`. Each
 entry reports `create`, `overwrite` or `unchanged`. Review every overwrite
 for hand-written content. Running without the flag replaces those files.
 
+## Masking credentials before sharing
+
+`okf mask` finds credentials in known formats, such as cloud and API tokens,
+private keys and passwords in URLs. It works offline and never changes the
+bundle.
+
+```bash
+okf mask ./bundle                           # report where credentials are
+okf mask ./bundle --output ./bundle-masked  # also write a copy without them
+okf mask ./bundle | jq -e '.count == 0'     # fail a CI step on any finding
+```
+
+The report gives the path, line and column of each finding, never the
+credential itself. A finding without a line is in the path. In the copy, the
+word `REDACTED` replaces each credential, so YAML and JSON strings stay
+strings. The copy leaves out everything the report lists under `skipped`:
+hidden files, symbolic links, files that are not UTF-8 text and names that
+contain a credential.
+
+A count of 0 does not prove that a bundle is safe to share. Read the copy
+first, and keep these limits in mind:
+
+- Passwords without a known format are missed, as in `password: hunter2` or a
+  sentence. So are encoded credentials.
+- IBANs are masked too, as are payment card and US social security numbers in
+  their usual grouping. Without the grouping, such a number can just as well be
+  an ID or a quantity. It is then only masked if its label mentions a password,
+  a card or the like, or if it has no label and the text since the last heading
+  does.
+- Some formats are broad, so a harmless name can match as well. For example,
+  `rnd_monthly_active_users_by_region` looks like an API key.
+- Masking a copy does not revoke anything. Replace every credential that was
+  found, because the bundle and its Git history still contain it.
+
+Detection comes from [portcullis](https://github.com/docker/portcullis).
+
 ## Commands
 
 | Command | Description |
@@ -182,6 +218,7 @@ for hand-written content. Running without the flag replaces those files.
 | `okf search <bundle> [--tag] [--type] [--text] [--status] [--stale]` | Combine content and lifecycle filters |
 | `okf backlinks <bundle> <concept-id>` | List concepts that link to a given concept |
 | `okf graph <bundle>` | Print cross-link graph with nodes, edges, and stats |
+| `okf mask <bundle> [--output <dir>]` | Report where credentials are and optionally write a masked copy |
 | `okf version` | Print version |
 
 ## Exit codes
@@ -255,7 +292,7 @@ All four reference bundles in the upstream repository (acme_retail, crypto_bitco
 
 Early development. The CLI surface is functional:
 
-- `schema`, `describe`, `template`, `init`, `validate`, `lint`, `index`, `list`, `show`, `search`, `backlinks`, `graph`, `version`
+- `schema`, `describe`, `template`, `init`, `validate`, `lint`, `index`, `list`, `show`, `search`, `backlinks`, `graph`, `mask`, `version`
 
 Planned:
 
